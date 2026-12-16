@@ -319,7 +319,11 @@ def match(
         words = chord.replace("+", " ").split()
         if not words or len(words) > 5:
             return None
-        keys = parse_combo("+".join(words))
+        if chord.endswith("++"):
+            # parse_combo owns the trailing-"++" literal-plus; the word roundtrip would drop it
+            keys = parse_combo(chord)
+        else:
+            keys = parse_combo("+".join(words))
         if keys is None:
             return None
         return Intent("press", keys=tuple(keys))
@@ -370,7 +374,10 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
     if k == "repeat":
         return [f"scroll {x} {y} {_scaled(intent.dx, intent.scale)} {_scaled(intent.dy, intent.scale)}"]
     if k == "press":
-        return ["press " + "+".join(intent.keys)]
+        # a trailing literal "+" key spells "++" so the line parser reads the chord back
+        head = list(intent.keys[:-1])
+        combo = "+".join(head) + "++" if intent.keys[-1] == "+" else "+".join(head + [intent.keys[-1]])
+        return ["press " + combo]
     if k == "type":
         return ["type " + quote(intent.text)]
     if k == "open":
