@@ -130,6 +130,11 @@ def _ordinal_name(target: str, candidates: list[dict]) -> tuple[str, str] | None
     else:
         # A spoken name can stand alone or be followed by the control type.
         name = " ".join(target.split())
+        # In "7th Avenue link, please!" the role still ends the request.
+        # Keep punctuation or "please" when it belongs to a visible label.
+        plain = re.sub(r",? please$", "", name.rstrip(" .!?。！？"), flags=re.I)
+        if plain != name and not any(name.casefold() in _control_labels(c) for c in candidates):
+            name = plain
         head, _, tail = name.rpartition(" ")
         request = ""
         if tail.lower() in ROLE_WORDS:

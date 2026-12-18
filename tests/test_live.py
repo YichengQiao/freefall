@@ -163,6 +163,18 @@ def test_missing_numbered_name_does_not_select_another_number(target):
     assert match_ax("7th link", rows)[0] is rows[6]
 
 
+@pytest.mark.parametrize("role", ["AXLink", "link"])
+@pytest.mark.parametrize("target", ["7th Avenue link.", "7th Avenue link please", "7th Avenue link, please!"])
+def test_sentence_end_does_not_turn_a_missing_name_into_a_position(role, target):
+    rows = [dict(role=role, title=f"{n}th Avenue", x=20, y=20 * n, w=80, h=16) for n in range(11, 21)]
+    assert match_ax(target, rows[::-1]) is None
+    assert match_ax("7th link.", rows[::-1])[0] is rows[6]
+    rows[3]["title"] = "7th Avenue"
+    assert match_ax(target, rows)[0] is rows[3]
+    rows[1]["title"] = target
+    assert match_ax(target, rows)[0] is rows[1]
+
+
 @pytest.mark.parametrize("role", ["link", "field", "button"])
 def test_ordinal_counts_short_client_roles(role):
     rows = [dict(role=role, label=f"Row {i}", x=20, y=20 * i, w=80, h=16) for i in range(1, 9)]
