@@ -138,8 +138,8 @@ def is_browser(app: str | None, *, platform: str | None = None, private_target: 
     """True when `app` (a reported or target app name) is a known web browser."""
     if not isinstance(app, str):
         return False
-    name = app.strip().lower()
     windows = resolve_platform(platform) == "windows"
+    name = app.lower() if windows and private_target else app.strip().lower()
     if "\\" in name or "/" in name:
         path = PureWindowsPath(name)
         if not windows or not path.is_absolute() or path.suffix != ".exe":
@@ -150,6 +150,9 @@ def is_browser(app: str | None, *, platform: str | None = None, private_target: 
         # omitted. "Firefox Installer" and "Firefox Installer.exe" bind
         # the same program. Only display names may include edition suffixes.
         stem = name.removesuffix(".exe")
+        # The process resolver preserves spaces in the executable name.
+        if " ".join(stem.split()) != stem:
+            return False
         return stem in _BROWSER_NAMES or bool(re.fullmatch(_BROWSER_FAMILY, stem))
     name = name.removesuffix(".exe").strip()
     return name in _BROWSER_NAMES or bool(_BROWSER_DISPLAY_NAME.fullmatch(name))

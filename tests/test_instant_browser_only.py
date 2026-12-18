@@ -104,6 +104,13 @@ def test_windows_private_executable_stems_are_not_display_names(app):
     assert instant.match("undo", platform="windows", app=app, private_target=True).keys == ("control", "z")
 
 
+@pytest.mark.parametrize("stem", [" Chrome", "Firefox ", "Google  Chrome"])
+def test_windows_private_names_keep_significant_spaces(stem):
+    for app in (stem, stem + ".exe", "C:\\Apps\\" + stem + ".exe"):
+        assert instant.match("reload", platform="windows", app=app, private_target=True) is None
+    assert instant.match("reload", platform="windows", app=stem).keys == ("control", "r")
+
+
 def test_windows_reload_with_a_full_target_path_needs_no_model(monkeypatch):
     as_brain_host(monkeypatch, "windows")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
