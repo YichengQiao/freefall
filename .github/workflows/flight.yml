@@ -43,7 +43,7 @@ jobs:
           sed -i '' '/func clickRunsWhileTheCompanionIsStillFlying/,/s.pump()/s/^        s.pump()$/        overlay.model.fly(to: CGPoint(x: 900, y: 500)) { s.pump() }/' "$file"
           if app/scripts/test.sh --filter "$filter" > "$RUNNER_TEMP/negative" 2>&1; then exit 1; fi
           tail -18 "$RUNNER_TEMP/negative"
-          grep -F 'done.first' "$RUNNER_TEMP/negative"
+          grep -F 'FlightDispatchTests.swift:49:25: Expectation failed: (done' "$RUNNER_TEMP/negative"
       - name: Verify the exact patch and repeat the suite
         if: "!cancelled()"
         working-directory: upstream
