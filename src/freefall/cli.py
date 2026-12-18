@@ -435,7 +435,11 @@ def app_selection(run=_run_quiet) -> tuple[str | None, bool | None]:
     if account is None:
         return name, None
     k = run(["/usr/bin/security", "find-generic-password", "-s", app_keychain_service(), "-a", account])
-    return name, (None if k is None else k.returncode == 0)
+    # security returns errSecItemNotFound (-25300) as exit status 44.
+    # Other failures do not tell us whether the key is saved.
+    if k is None or k.returncode not in (0, 44):
+        return name, None
+    return name, k.returncode == 0
 
 
 def selected_key_report(cfg: Config, app_provider: str | None, app_key_saved: bool | None) -> list[str]:
