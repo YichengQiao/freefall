@@ -110,6 +110,36 @@ def test_role_inside_an_ordinal_name_does_not_change_the_control_type(request_ro
     assert match_ax(target, [other]) is None
 
 
+@pytest.mark.parametrize("role", ["AXButton", "button"])
+@pytest.mark.parametrize(
+    ("target", "name"),
+    [
+        ('7th button named "Open"', "Open"),
+        ("seventh button called Link", "Link"),
+        ('7th button labeled "下载"', "下载"),
+    ],
+)
+def test_position_counts_only_buttons_with_the_requested_name(role, target, name):
+    rows = [dict(role=role, title=name, x=10, y=20 * i, w=80, h=12) for i in range(8)]
+    rows[6].update(title="Preview", id=name)
+    assert match_ax(target, rows[::-1])[0] is rows[7]
+    assert match_ax(target, rows[:-1]) is None
+    assert match_ax("7th button", rows)[0] is rows[6]
+
+
+def test_position_respects_the_end_of_a_spoken_name():
+    rows = [dict(role="button", title="Open", x=10, y=20 * i, w=80, h=12) for i in range(8)]
+    rows[6]["title"] = "Preview"
+    assert match_ax("7th button named Open, please!", rows)[0] is rows[7]
+    rows[6]["title"] = "Open, please!"
+    assert match_ax("first button named Open, please!", rows)[0] is rows[6]
+
+
+def test_empty_ordinal_name_does_not_match_missing_labels():
+    rows = [dict(role="button", title="Preview", x=10, y=20 * i, w=80, h=12) for i in range(8)]
+    assert match_ax('7th button named "  "', rows) is None
+
+
 def test_only_fields_count_towards_a_position_before_a_quoted_name():
     fields = [dict(role="AXTextField", label="8th Link", x=10, y=20 * i, w=80, h=12) for i in range(7)]
     links = [dict(role="AXLink", title="8th Link", x=90, y=20 * i, w=80, h=12) for i in range(8)]

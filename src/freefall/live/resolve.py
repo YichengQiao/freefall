@@ -125,18 +125,15 @@ def _numbered_suffix(name: str) -> str | None:
 def _ordinal_name(target: str, candidates: list[dict]) -> tuple[str, str] | None:
     """Separate the requested position and role from a name like '7th Avenue'."""
     marker = NAME_MARKER.search(target)
-    if marker:
-        request, name = target[: marker.start()], target[marker.end() :].strip()
-    else:
-        # A spoken name can stand alone or be followed by the control type.
-        name = " ".join(target.split())
-        # In "7th Avenue link, please!" the role still ends the request.
-        # Keep punctuation or "please" when it belongs to a visible label.
-        plain = re.sub(r",? please$", "", name.rstrip(" .!?。！？"), flags=re.I)
-        if plain != name and not any(name.casefold() in _control_labels(c) for c in candidates):
-            name = plain
+    request = target[: marker.start()] if marker else ""
+    name = " ".join((target[marker.end() :] if marker else target).split())
+    # A spoken request may end in punctuation or "please". Prefer a literal
+    # label containing that ending, including after "named" or "called".
+    plain = re.sub(r",? please$", "", name.rstrip(" .!?。！？"), flags=re.I)
+    if plain != name and not any(name.casefold() in _control_labels(c) for c in candidates):
+        name = plain
+    if not marker:
         head, _, tail = name.rpartition(" ")
-        request = ""
         if tail.lower() in ROLE_WORDS:
             name, request = head, tail
         if name.casefold().startswith("the ") and not any(name.casefold() in _control_labels(c) for c in candidates):
@@ -145,7 +142,8 @@ def _ordinal_name(target: str, candidates: list[dict]) -> tuple[str, str] | None
     quoted = closing and closing in name[1:]
     if quoted:
         name = name[1 : name.rindex(closing)]
-    if not any(t in ORDINALS for t in words(name)):
+    # In "7th button named Open", the position is outside the name.
+    if not any(t in ORDINALS for t in words(request) + words(name)):
         return None
     name = " ".join(name.casefold().split())
     if not marker and not quoted:
@@ -242,6 +240,8 @@ def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tup
         roles = {role for t in toks for role in NAMED_ROLES.get(t, ())}
     if named:
         name = named[1]
+        if not name:
+            return None  # Missing label attributes also normalize to the empty string.
         candidates = [c for c in candidates if (not roles or c.get("role") in roles) and name in _control_labels(c)]
         content.extend(words(name))
     scored = [(score_candidate(content, roles, c), c) for c in candidates]
