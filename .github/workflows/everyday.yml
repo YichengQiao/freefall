@@ -1,0 +1,56 @@
+name: Compare everyday requests on Windows
+on:
+  push:
+    branches: [codex/check-windows-everyday]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: c1bb6b12237681597168de5a2717d7b7c37f5a88
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Install the same dependencies as Windows CI
+        run: |
+          python -VV
+          python -m pip install --disable-pip-version-check -e ".[dev]"
+      - name: Alternate the original and revised receiver in fresh processes
+        shell: python
+        run: |
+          import pathlib, subprocess, sys, platform
+          path = "tests/bench/everyday_requests/test_everyday_requests.py"
+          base = "67d375713405aab12cea4bc5eadab121d822af71"
+          head = "c1bb6b12237681597168de5a2717d7b7c37f5a88"
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True).strip()
+          print(platform.platform(), flush=True)
+          assert git("rev-parse", "HEAD") == head
+          assert git("diff", "--name-only", base, head) == path
+          results = {base: [], head: []}
+          for i in range(10):
+              for ref in ([base, head] if i % 2 == 0 else [head, base]):
+                  git("restore", "--source=" + ref, "--", path)
+                  assert git("hash-object", path) == git("rev-parse", ref + ":" + path)
+                  print("BEGIN", ref, i+1, flush=True)
+                  p = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-o", "addopts=", "-q", "-s", path], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=100)
+                  print(p.stdout, flush=True)
+                  expected = 13 if ref == base else 15
+                  clean = p.returncode == 0 and str(expected) + " passed" in p.stdout and "10/10; still page: True" in p.stdout and "skipped" not in p.stdout
+                  results[ref].append(clean)
+                  print("RESULT", ref, i+1, p.returncode, clean, flush=True)
+          git("restore", "--source=" + head, "--", path)
+          for ref, runs in results.items():
+              print("SUMMARY", ref, sum(runs), len(runs))
+          assert all(results[head])
+      - name: Full Windows Python suite on the revision under review
+        if: "!cancelled()"
+        run: |
+          git restore tests/bench/everyday_requests/test_everyday_requests.py
+          python -m pytest -p no:cacheprovider
