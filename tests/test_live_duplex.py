@@ -5,6 +5,7 @@ import array
 import asyncio
 import base64
 import json
+from contextlib import asynccontextmanager
 from io import BytesIO
 from unittest.mock import AsyncMock
 
@@ -551,10 +552,9 @@ def test_duplex_replay_while_the_interruption_reply_waits_for_reconnect(first_se
         call = {"event_type": "function_call", "call_id": "c1", "name": "act", "arguments": {"lines": ["press tab"]}}
         second = FakeSocket([{"event_type": "interaction.connected", "interaction_id": "int_1"}, call], created=False)
         b = agent.backend
-        b._connect = Connector(first, second)
         await b.connect("", TOOLS)
         waiting, release = asyncio.Event(), asyncio.Event()
-        send, open_socket = b._send, b._open
+        send = b._send
 
         async def hold_reply(payload):
             if payload["event_type"] == "function_result" and not waiting.is_set():
@@ -565,11 +565,12 @@ def test_duplex_replay_while_the_interruption_reply_waits_for_reconnect(first_se
                     raise OSError("first send failed")
             await send(payload)
 
-        async def reopen():
+        @asynccontextmanager
+        async def reconnect(*args, **kwargs):
             await waiting.wait()
-            await open_socket()
+            yield second
 
-        b._send, b._open = hold_reply, reopen
+        b._send, b._connect = hold_reply, reconnect
         try:
             _push(first, {"events": [call, USER_TALKS]})
             first.q.put_nowait(None)  # close immediately, before the queued tool has run
