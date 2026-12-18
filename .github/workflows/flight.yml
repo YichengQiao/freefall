@@ -1,0 +1,63 @@
+name: Mac flight dispatch regression
+on:
+  push:
+    branches: [codex/check-flight-order]
+permissions:
+  contents: read
+jobs:
+  flight:
+    runs-on: macos-26-intel
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 67d375713405aab12cea4bc5eadab121d822af71
+          path: upstream
+          persist-credentials: false
+      - name: Exercise dispatch with and without a busy main queue
+        working-directory: upstream
+        run: |
+          set -eo pipefail
+          sw_vers
+          swift --version
+          file=app/Tests/FreefallClientTests/FlightDispatchTests.swift
+          filter=clickRunsWhileTheCompanionIsStillFlying
+          stall() {
+            sed -i '' '/func clickRunsWhileTheCompanionIsStillFlying/,/s.pump()/s/^        s.pump()$/        DispatchQueue.main.async { Thread.sleep(forTimeInterval: 0.35) }; s.pump()/' "$file"
+            grep -F 'Thread.sleep' "$file"
+          }
+          stall
+          if app/scripts/test.sh --filter "$filter" > "$RUNNER_TEMP/original" 2>&1; then exit 1; fi
+          tail -20 "$RUNNER_TEMP/original"
+          grep -F 'acted ' "$RUNNER_TEMP/original"
+          git restore "$file"
+          git apply ../flight.patch
+          stall
+          app/scripts/test.sh --filter "$filter"
+          git restore "$file"
+          git apply ../flight.patch
+          sed -i '' '/func clickRunsWhileTheCompanionIsStillFlying/,/s.pump()/s/^        s.pump()$/        overlay.model.fly(to: CGPoint(x: 900, y: 500)) { s.pump() }/' "$file"
+          if app/scripts/test.sh --filter "$filter" > "$RUNNER_TEMP/negative" 2>&1; then exit 1; fi
+          tail -18 "$RUNNER_TEMP/negative"
+          grep -F 'done.first' "$RUNNER_TEMP/negative"
+      - name: Verify the exact patch and repeat the suite
+        if: "!cancelled()"
+        working-directory: upstream
+        run: |
+          set -eo pipefail
+          git restore app/Tests/FreefallClientTests/FlightDispatchTests.swift
+          git apply ../flight.patch
+          git diff --check
+          git diff | shasum -a 256
+          app/scripts/test.sh --filter FlightDispatchTests
+          for i in {1..4}; do
+            app/scripts/test.sh --skip-build --filter FlightDispatchTests
+          done
+      - name: Full Swift gate
+        if: "!cancelled()"
+        working-directory: upstream
+        run: make ci-swift
