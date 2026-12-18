@@ -187,6 +187,29 @@ class _Run:
         return SimpleNamespace(returncode=0 if self.has_key else 44, stdout="")
 
 
+def test_doctor_distinguishes_optional_ollama_keys_in_the_terminal_and_app(monkeypatch):
+    cfg = Config(provider="ollama:sample", decider="local")
+    monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
+    run = _Run("Local", True)
+    app = app_selection(run)
+    assert app == ("Local", True)
+    assert run.calls[1][-2:] == ["-a", "OLLAMA_API_KEY"]
+    assert "-w" not in run.calls[1] and "-g" not in run.calls[1]
+    terminal, mac = selected_key_report(cfg, *app)
+    assert "optional" in terminal and "not set" in terminal
+    assert "saved in the Keychain" in mac
+
+    monkeypatch.setenv("OLLAMA_API_KEY", FAKE_OR_KEY)
+    app = app_selection(_Run("Local", False))
+    terminal, mac = selected_key_report(cfg, *app)
+    assert "$OLLAMA_API_KEY" in terminal and FAKE_OR_KEY not in terminal + mac
+    assert "optional" in mac and "not saved" in mac
+    assert doctor_fixes(ALL_OK, set(), {"ollama"}, cfg, app=app) == []
+    cfg.set_key_env("ollama", "TEST_GATEWAY_KEY")
+    monkeypatch.setenv("TEST_GATEWAY_KEY", FAKE_OR_KEY)
+    assert "$TEST_GATEWAY_KEY" in selected_key_report(cfg, None, None)[0]
+
+
 def test_doctor_names_the_selected_model_and_its_key(monkeypatch):
     _clear_keys(monkeypatch)
     monkeypatch.setenv("FREEFALL_KEYCHAIN_SERVICE", "ai.freefall.test")
