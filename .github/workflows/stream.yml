@@ -1,0 +1,54 @@
+name: Mac streaming and scheduling checks
+on:
+  push:
+    branches: [codex/check-stream-order]
+permissions:
+  contents: read
+jobs:
+  flight:
+    runs-on: macos-26-intel
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: YichengQiao/freefall
+          ref: 40eb9edc1f8259dcbebe680fdedd5c2b6e3db2b5
+          path: upstream
+          persist-credentials: false
+      - name: Simulate a player that waits for two full blocks before starting
+        working-directory: upstream
+        run: |
+          set -eo pipefail
+          sw_vers
+          swift --version
+          src=app/Sources/FreefallClient/Speech.swift
+          sed -i '' 's/while pending.count >= Self.chunkBytes {/while pending.count >= Self.chunkBytes \&\& (played || pending.count >= 2 * Self.chunkBytes) {/' "$src"
+          grep -F 'played || pending.count >= 2 * Self.chunkBytes' "$src"
+          filter=cloudVoiceStreamsAndStartsOnTheFirstChunk
+          app/scripts/test.sh --filter "$filter" > "$RUNNER_TEMP/original" 2>&1 || { tail -25 "$RUNNER_TEMP/original"; exit 1; }
+          tail -10 "$RUNNER_TEMP/original"
+          git apply ../stream.patch
+          if app/scripts/test.sh --filter "$filter" > "$RUNNER_TEMP/revised" 2>&1; then exit 1; fi
+          tail -16 "$RUNNER_TEMP/revised"
+          grep -F 'cloudVoiceStreamsAndStartsOnTheFirstChunk() recorded an issue' "$RUNNER_TEMP/revised"
+          grep -F 'Expectation failed:' "$RUNNER_TEMP/revised"
+      - name: Verify the patch with the original player
+        if: "!cancelled()"
+        working-directory: upstream
+        run: |
+          set -eo pipefail
+          git restore app/Sources/FreefallClient/Speech.swift app/Tests/FreefallClientTests/GuideTests.swift
+          git apply ../stream.patch
+          git diff --check
+          git diff | shasum -a 256
+          app/scripts/test.sh --filter 'GuideTests|FlightDispatchTests|DrawClientTests'
+          for i in {1..5}; do
+            app/scripts/test.sh --skip-build --filter cloudVoiceStreamsAndStartsOnTheFirstChunk
+          done
+      - name: Full Swift gate with all three test changes
+        if: "!cancelled()"
+        working-directory: upstream
+        run: make ci-swift
