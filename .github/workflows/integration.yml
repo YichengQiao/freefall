@@ -1,0 +1,45 @@
+name: Intel Mac v0.3.0 dry-run check
+on:
+  push:
+    branches: [codex/intel-030-dry-run]
+permissions:
+  contents: read
+jobs:
+  intel:
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 8fc22dd0255aebf05d1aa777dd2920ebdcdd472a
+          persist-credentials: false
+      - name: Build both Swift executables from the unmodified release
+        run: |
+          set -eo pipefail
+          sw_vers
+          uname -m
+          test "$(uname -m)" = x86_64
+          swift --version
+          xcodebuild -version
+          swift build --package-path app --product freefall-client
+          swift build --package-path app --product FreefallApp
+          bin=$(swift build --package-path app --show-bin-path)
+          for product in FreefallApp freefall-client; do
+            file "$bin/$product"
+            test "$(lipo -archs "$bin/$product")" = x86_64
+          done
+      - name: Check plans without screen capture, model, or posted input
+        run: |
+          set -eo pipefail
+          bin=$(swift build --package-path app --show-bin-path)
+          "$bin/freefall-client" act --mode dry-run 'click 10 10' 'type "Intel check"' 'scroll 10 10 0 -3' | tee "$RUNNER_TEMP/plan"
+          test "$(grep -c 'ok .*via=dry-run' "$RUNNER_TEMP/plan")" = 3
+          grep -F 'events_posted=0' "$RUNNER_TEMP/plan"
+      - name: Exercise synthetic capture and input safety checks
+        if: "!cancelled()"
+        run: |
+          set -eo pipefail
+          app/scripts/test.sh --filter 'privateDriveStopsTypingWhenFocusMovesBetweenChunks|screenFramesHideThePasswordFields|guideSessionRefusesAClickLineFromTheWire|wireModeCannotUpgradeInput|cloudVoiceStreamsAndStartsOnTheFirstChunk' 2>&1 | tee "$RUNNER_TEMP/checks"
+          grep -E '5 tests .*passed|passed after .*5 tests' "$RUNNER_TEMP/checks"
+          git diff --exit-code
