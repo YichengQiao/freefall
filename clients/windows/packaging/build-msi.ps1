@@ -39,6 +39,12 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
+# Check the build host before clearing a previous stage or building the client.
+$Want = ($PythonVersion -split '\.')[0..1] -join '.'
+$HostMinor = & $HostPython -I -c "import sys; print('%d.%d' % sys.version_info[:2])"
+if ($LASTEXITCODE -ne 0 -or -not $HostMinor) { throw "cannot run the host Python '$HostPython'" }
+if ($HostMinor -ne $Want) { throw "the host Python is $HostMinor; it must be $Want, like the embeddable Python" }
+
 $Here = $PSScriptRoot
 $Root = (Resolve-Path -LiteralPath (Join-Path $Here "..\..\..")).Path
 $Out = Join-Path $Here "out"
@@ -143,10 +149,6 @@ $SitePackages = Join-Path $PyDir "Lib\site-packages"
 New-Item -ItemType Directory -Force -Path $SitePackages | Out-Null
 
 Write-Host "3/4 brain and its hash-locked dependencies (wheels only)"
-$Want = ($PythonVersion -split '\.')[0..1] -join '.'
-$HostMinor = (& $HostPython -c "import sys; print('%d.%d' % sys.version_info[:2])").Trim()
-if ($LASTEXITCODE -ne 0) { throw "cannot run the host Python '$HostPython'" }
-if ($HostMinor -ne $Want) { throw "the host Python is $HostMinor; it must be $Want, like the embeddable Python" }
 # As the macOS DMG build does (scripts/dmg_brain.py): every dependency is an
 # exact pin in pyproject.toml, installed from scripts/brain-lock-windows.txt
 # with --require-hashes --no-deps from PyPI only, with no pip config file and
