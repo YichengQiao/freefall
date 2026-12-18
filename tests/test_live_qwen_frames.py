@@ -9,6 +9,7 @@ from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import pytest
 from PIL import Image
 
 from freefall.live.agent import LiveAgent
@@ -152,6 +153,37 @@ def test_qwen_failed_encoding_is_paced_without_blocking_a_small_frame(monkeypatc
         clock.monotonic.return_value += 1
         await pump(b, frame)
         assert encode.call_count == 2
+
+    asyncio.run(run())
+
+
+def test_qwen_encoder_error_skips_one_frame_and_keeps_the_socket_usable(monkeypatch):
+    async def run():
+        b = await after_audio()
+        large = screen()
+        small = screen((32, 24), busy=False)
+        save = Mock(side_effect=OSError("JPEG encoder failed"))
+        monkeypatch.setattr(Image.Image, "save", save)
+
+        agent = await pump(b, large)
+        save.assert_called_once()
+        assert agent.metrics.frames_skipped == 1 and b.frames_sent == 0
+        b._ws.send.assert_awaited_once()  # Audio only.
+
+        await pump(b, small)
+        assert b.frames_sent == 1
+        assert json.loads(b._ws.send.await_args.args[0])["image"] == small.b64()
+
+    asyncio.run(run())
+
+
+def test_qwen_socket_errors_propagate():
+    async def run():
+        b = await after_audio()
+        b._ws.send.side_effect = OSError("socket disconnected")
+        with pytest.raises(OSError, match="socket disconnected"):
+            await pump(b, screen((32, 24), busy=False))
+        assert b.frames_sent == 0
 
     asyncio.run(run())
 

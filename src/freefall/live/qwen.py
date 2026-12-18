@@ -52,7 +52,10 @@ def _fit_jpeg(image: Image.Image) -> bytes | None:
     # local grounding. Never crop, resize, or truncate a JPEG to make it fit.
     for quality in (65, 45, 35, 20, 10):
         buf = BytesIO()
-        image.save(buf, format="JPEG", quality=quality, optimize=True)
+        try:
+            image.save(buf, format="JPEG", quality=quality, optimize=True)
+        except OSError:
+            return None  # Skip this frame and use the same retry delay as an oversized JPEG.
         if buf.tell() <= MAX_JPEG_BYTES:
             return buf.getvalue()
     return None
