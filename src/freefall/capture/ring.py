@@ -88,6 +88,11 @@ class FrameRing:
         with self._lock:
             return [meta for s, meta in self._changed if s > seq]
 
+    def pending_change_meta(self, seq: int) -> dict | None:
+        """A kept change still missing its capture time, even after its JPEG left the ring."""
+        with self._lock:
+            return next((meta for s, meta in reversed(self._changed) if s == seq and "captured" not in meta), None)
+
     def changed_after(self, t: float) -> Frame | None:
         """First kept frame marked changed with capture time > t."""
         with self._lock:

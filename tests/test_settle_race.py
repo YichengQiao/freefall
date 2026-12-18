@@ -371,6 +371,28 @@ def test_ring_keeps_the_metadata_of_changed_frames_it_dropped():
     assert len(ring.changed_meta_after(0)) == CHANGE_LOG and ring.changes == CHANGE_LOG + 1
 
 
+def test_capture_time_can_arrive_after_the_jpeg_leaves_the_ring():
+    async def go():
+        async with client("background") as (ws, s):
+            await ws.send(HEADER.pack(1, 1.75, 18) + jpeg("black"))
+            for seq in range(19, 19 + s.cfg.ring_size):
+                await ws.send(HEADER.pack(1, 1.8, seq) + jpeg("black"))
+            # A timestamp later than the envelope is invalid. A duplicate must
+            # not rewrite an already established capture time after eviction.
+            for captured in (2.0, 1.4, 1.6):
+                await send(ws, "media.frame.meta", seq=18, display=99, captured=captured)
+            # A later JPEG on the same socket proves the metadata was processed.
+            last = 19 + s.cfg.ring_size
+            await ws.send(HEADER.pack(1, 1.9, last) + jpeg("black"))
+            await until_frame(s, last)
+            assert all(f.seq > 18 for f in s.ring.latest(s.cfg.ring_size))
+            (change,) = s.ring.changed_meta_after(17)
+            assert change.get("captured") == 1.4
+            assert change.get("display") != 99
+
+    asyncio.run(go())
+
+
 def test_session_marks_a_client_that_sends_metadata(monkeypatch):
     async def go():
         async with client("background", platform="macos") as (ws, s):
