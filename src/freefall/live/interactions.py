@@ -187,7 +187,12 @@ class GeminiInteractionsBackend:
     async def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
         self._system, self._tools = system, tuple(tools)
         self._closed = False
-        self._usage_seen = Usage()  # Only a new interaction starts at zero.
+        # A fresh interaction must not replay queued events or resume the old one.
+        # _reconnect keeps this state because it rejoins the same interaction.
+        self.interaction_id = None
+        self._pending.clear()
+        self._said.clear()
+        self._usage_seen = Usage()
         await self._open()
         try:
             await self._send(create_event(self.model, system, tools, thinking=self.thinking, voice=self.voice))

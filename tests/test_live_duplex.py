@@ -380,6 +380,56 @@ def test_new_interaction_on_the_same_backend_counts_from_zero():
     asyncio.run(run())
 
 
+def test_new_interaction_discards_unread_usage_but_keeps_its_own_early_report():
+    def interaction(tid, tokens):
+        return FakeSocket(
+            [
+                {"event_type": "interaction.status_update", "usage": {"input_tokens": tokens}},
+                {"event_type": "interaction.created", "interaction_id": tid},
+                {"event_type": "interaction.completed", "usage": {"input_tokens": tokens + 2}},
+            ],
+            created=False,
+        )
+
+    async def run():
+        b, _ = backend(interaction("old", 100), interaction("new", 10))
+        await b.connect("", TOOLS)
+        await b.close()  # No consumer started before the first session ended.
+        assert await _usage_deltas(b) == [(10, 0), (2, 0)]
+
+    asyncio.run(run())
+
+
+def test_new_interaction_starts_without_the_previous_id_or_unfinished_transcript():
+    def transcript(text):
+        return {"event_type": "output.transcript.delta", "transcript_id": "1", "source": "user", "text": text}
+
+    first = FakeSocket([transcript("old "), {"event_type": "interaction.completed"}])
+    second = FakeSocket(
+        [
+            {"event_type": "interaction.created"},
+            transcript("new"),
+            {"event_type": "output.transcript.stop", "transcript_id": "1", "source": "user"},
+            {"event_type": "interaction.completed"},
+        ],
+        created=False,
+    )
+
+    async def run():
+        b, _ = backend(first, second)
+        await b.connect("", TOOLS)
+        assert [e.text async for e in b.events() if e.kind == "transcript_in"] == ["old "]
+        await b.close()
+        await b.connect("", TOOLS)
+        try:
+            assert [e.text async for e in b.events() if e.kind == "transcript_in" and e.final] == ["new"]
+            assert b.interaction_id is None  # Do not resume the old interaction if the new ID is missing.
+        finally:
+            await b.close()
+
+    asyncio.run(run())
+
+
 def _session(owner=True, **cfg):
     s = Session(Config(provider="fake:scripted", decider="local", grounder="", **cfg))
     s.owner = owner
