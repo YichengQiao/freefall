@@ -1,0 +1,29 @@
+name: Mac playback checks
+on:
+  push:
+    branches: [codex/macos-check-2176]
+permissions:
+  contents: read
+jobs:
+  playback:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 5b59b2db224b92e42fde1d67e964a62793ae47c4
+          persist-credentials: false
+      - name: Verify source and toolchain
+        run: |
+          test "$(git rev-parse HEAD)" = "5b59b2db224b92e42fde1d67e964a62793ae47c4"
+          sw_vers
+          uname -m
+          swift --version
+          xcodebuild -version
+      - name: Playback restart and diagnostic report tests
+        run: |
+          set -eo pipefail
+          app/scripts/test.sh --filter 'LivePlayback|reportKeepsLastLiveCounts' 2>&1 | tee "$RUNNER_TEMP/playback.log"
+          grep -F 'restartWithStopAcknowledgement' "$RUNNER_TEMP/playback.log"
+      - name: Full macOS build and test suite
+        run: make ci-swift
