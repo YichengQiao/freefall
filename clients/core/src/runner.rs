@@ -766,18 +766,10 @@ mod tests {
 
     #[test]
     fn missing_values_cannot_swallow_client_flags() {
-        for option in ["--text", "--private", "--brain", "--mode", "--seconds"] {
-            for flag in [
-                "--fake",
-                "--private",
-                "--mode",
-                "--text",
-                "--brain",
-                "--seconds",
-                "--yes",
-                "--help",
-                "-h",
-            ] {
+        // A newly advertised flag must not silently become the preceding option's value.
+        let flags = USAGE.split([' ', '[', ']']).filter(|word| word.starts_with("--"));
+        for flag in flags.chain(["--help", "-h"]) {
+            for option in ["--text", "--private", "--brain", "--mode", "--seconds"] {
                 assert_eq!(parse_args(&s(&[option, flag])), Err(format!("{option} needs a value")));
             }
         }
