@@ -291,13 +291,17 @@ def test_ring_waits_for_late_metadata_once_the_client_sends_metadata():
         task = asyncio.create_task(meta())
         t0 = loop.time()
         found = await ring.wait_change_after(10.0, 0.38, client_t=1.5)
+        # Check the order before awaiting the sender. A Windows clock can show
+        # less than 150 ms even after the sleep has completed.
+        arrived = task.done()
         await task
+        assert arrived
         return found, loop.time() - t0
 
     found, _ = asyncio.run(go(1.4))
     assert found is None  # captured before the input
     found, took = asyncio.run(go(1.6))
-    assert found is not None and 0.15 <= took < 0.38  # captured after: taken when its meta lands
+    assert found is not None and took < 0.38  # captured after: taken when its meta lands
 
 
 def test_ring_without_metadata_from_the_client_keeps_the_bounded_grace():
