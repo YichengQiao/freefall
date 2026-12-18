@@ -27,6 +27,30 @@ def test_local_servers_requires_200_openai_json_and_skips_loopback_proxy(monkeyp
     assert status["vllm"] == f"unexpected response ({cfg.base_url('vllm')})"
 
 
+def test_slow_first_probe_does_not_hold_up_the_others_or_reorder_the_report():
+    finished = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        port = request.url.port
+        if port == 11434:
+            await asyncio.sleep(0)  # Give the other probes a turn without timing the test.
+        finished.append(port)
+        if port == 1234:
+            raise httpx.ReadTimeout("slow model list")
+        if port == 8000:
+            return httpx.Response(503)
+        return httpx.Response(200, json={"data": [{"id": "local"}]})
+
+    cfg = Config()
+    rows = asyncio.run(_local_servers(cfg, transport=httpx.MockTransport(handler)))
+    assert finished[-1] == 11434
+    assert rows == [
+        ("ollama", f"reachable at {cfg.base_url('ollama')} (1 models)"),
+        ("lmstudio", f"not running ({cfg.base_url('lmstudio')})"),
+        ("vllm", f"HTTP 503 ({cfg.base_url('vllm')})"),
+    ]
+
+
 def test_local_servers_loopback_does_not_hit_proxy(monkeypatch):
     seen_trust_env = []
     real_client = httpx.AsyncClient
