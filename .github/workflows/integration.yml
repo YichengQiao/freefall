@@ -1,0 +1,89 @@
+name: Mac local provider and disclosure integration
+on:
+  push:
+    branches: [codex/check-local-mac-integration]
+permissions:
+  contents: read
+jobs:
+  local:
+    runs-on: macos-26-intel
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 67d375713405aab12cea4bc5eadab121d822af71
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build main plus the gateway PR and run launch tests
+        run: |
+          set -eo pipefail
+          sw_vers
+          swift --version
+          git config user.email "test@example.invalid"
+          git config user.name "Ephemeral integration"
+          git fetch --no-tags https://github.com/YichengQiao/freefall.git fbb85f48cb316845c61cf1f00ebf5e6db95acf11
+          git merge --no-edit --no-ff fbb85f48cb316845c61cf1f00ebf5e6db95acf11
+          test "$(git write-tree)" = 848766bc0c4fc75c7dfd96624ab3298d52918338
+          app/scripts/test.sh --filter 'BrainLaunchTests|KeychainStoreTests' 2>&1 | tee "$RUNNER_TEMP/launch.log"
+          grep 'localGatewayKeyIsOptionalAndOnlyGoesToTheSelectedBrain() passed' "$RUNNER_TEMP/launch.log"
+      - name: Round-trip a synthetic gateway key on a temporary Keychain service
+        run: |
+          set -eo pipefail
+          cat > app/Tests/FreefallClientTests/GatewayProbeTests.swift <<'SWIFT'
+          import Foundation
+          import Testing
+          @testable import FreefallClient
+          @testable import FreefallCore
+
+          @Test func temporaryOllamaKeychainProbe() throws {
+              let saved = KeychainStore.service
+              let account = "OLLAMA_API_KEY"
+              let dummy = "test-" + UUID().uuidString
+              KeychainStore.service = "ai.freefall.test." + UUID().uuidString
+              defer {
+                  _ = KeychainStore.delete(account: account)
+                  KeychainStore.service = saved
+              }
+              let local = BrainLaunch.provider(named: "Local")
+              func status() -> String { local.keyStatus { KeychainStore.has(account: $0) } }
+              func environment(_ provider: String) -> [String: String] {
+                  let accounts = BrainLaunch.brainKeyAccounts(provider: provider, liveProvider: "")
+                  let keys = KeychainStore.keys(for: accounts)
+                  return BrainLaunch.childEnvironment(base: [account: "from-shell"], keys: keys)
+              }
+              try #require(status() == "not-needed")
+              #expect(environment("Local")[account] == nil)
+              try #require(KeychainStore.save(dummy, account: account))
+              #expect(status() == "saved")
+              #expect(environment("Local")[account] == dummy)
+              #expect(environment("Demo")[account] == nil)
+              #expect(environment("OpenAI")[account] == nil)
+              try #require(KeychainStore.delete(account: account))
+              #expect(status() == "not-needed")
+              #expect(environment("Local")[account] == nil)
+          }
+          SWIFT
+          app/scripts/test.sh --filter temporaryOllamaKeychainProbe 2>&1 | tee "$RUNNER_TEMP/gateway.log"
+          grep 'temporaryOllamaKeychainProbe() passed' "$RUNNER_TEMP/gateway.log"
+      - name: Check SingVL with the optional gateway
+        if: "!cancelled()"
+        run: |
+          set -eo pipefail
+          test ! -f app/Tests/FreefallClientTests/GatewayProbeTests.swift || mv app/Tests/FreefallClientTests/GatewayProbeTests.swift "$RUNNER_TEMP/"
+          git fetch --no-tags https://github.com/YichengQiao/freefall.git 52f3d0ef3bb737c6dc973e99539d2df479178516
+          git merge --no-edit --no-ff 52f3d0ef3bb737c6dc973e99539d2df479178516
+          test "$(git write-tree)" = 63cdee64ab86604bdb18ed71ecad94063e227d7a
+          app/scripts/test.sh --filter 'DisclosureTests|BrainLaunchTests' 2>&1 | tee "$RUNNER_TEMP/disclosure.log"
+          grep 'whatTheConnectedBrainReportsIsNamed() passed' "$RUNNER_TEMP/disclosure.log"
+      - name: Check all four PRs together
+        if: "!cancelled()"
+        run: |
+          set -eo pipefail
+          for ref in 5b59b2db224b92e42fde1d67e964a62793ae47c4 f63401921612a6912a7cfa1b15c04378ae91a033; do
+            git fetch --no-tags https://github.com/YichengQiao/freefall.git "$ref"
+            git merge --no-edit --no-ff "$ref"
+          done
+          test "$(git write-tree)" = 9d6bd426b7d82da6693d98f030a84fe66c8b6a27
+          git diff --exit-code
+          make ci-swift
