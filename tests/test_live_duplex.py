@@ -544,6 +544,58 @@ def test_duplex_speech_in_the_same_batch_answers_a_tool_before_it_starts():
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("first_send", ["success", "failure", "cancel"])
+def test_duplex_replay_while_the_interruption_reply_waits_for_reconnect(first_send):
+    async def run():
+        agent, _, first, _, ran = _duplex_agent()
+        call = {"event_type": "function_call", "call_id": "c1", "name": "act", "arguments": {"lines": ["press tab"]}}
+        second = FakeSocket([{"event_type": "interaction.connected", "interaction_id": "int_1"}, call], created=False)
+        b = agent.backend
+        b._connect = Connector(first, second)
+        await b.connect("", TOOLS)
+        waiting, release = asyncio.Event(), asyncio.Event()
+        send, open_socket = b._send, b._open
+
+        async def hold_reply(payload):
+            if payload["event_type"] == "function_result" and not waiting.is_set():
+                assert b._ws is None
+                waiting.set()
+                await release.wait()
+                if first_send == "failure":
+                    raise OSError("first send failed")
+            await send(payload)
+
+        async def reopen():
+            await waiting.wait()
+            await open_socket()
+
+        b._send, b._open = hold_reply, reopen
+        try:
+            _push(first, {"events": [call, USER_TALKS]})
+            first.q.put_nowait(None)  # close immediately, before the queued tool has run
+            events = b.events()
+            async with asyncio.timeout(3):
+                for _ in range(3):  # call, speech, replay on the replacement socket
+                    await agent._on_event(await anext(events))
+                assert agent.repeated_calls == 1
+                if first_send == "cancel":
+                    agent.cancel_tools()
+                release.set()
+                await asyncio.gather(*agent.tasks, return_exceptions=True)
+                if first_send == "cancel":
+                    assert "function_result" not in second.kinds()
+                    _push(second, call)  # cancellation must not swallow a later replay
+                    await agent._on_event(await anext(events))
+            assert not ran
+            assert second.kinds().count("function_result") == 1
+            assert _results(second) == {"c1": {"ok": False, "error": "stopped: the user started talking over you"}}
+        finally:
+            release.set()
+            await agent.close()
+
+    asyncio.run(run())
+
+
 def test_duplex_speech_does_not_cut_off_a_reply_already_being_sent():
     async def run():
         agent, _, sock, _, _ = _duplex_agent()

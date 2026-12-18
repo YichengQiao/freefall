@@ -156,6 +156,7 @@ class GeminiInteractionsBackend:
         self.dropped_text = 0
         self.last_send_at: float | None = None
         self._pending: list[dict] = []
+        self._waiting_results: dict[str, bool] = {}  # call id -> replayed while waiting for a socket
         self._usage_seen = Usage()
         self._said: dict[str, str] = {}  # user text so far, per transcript
 
@@ -308,7 +309,23 @@ class GeminiInteractionsBackend:
         ev: dict[str, Any] = {"event_type": "function_result", "call_id": call_id, "name": name, "result": result}
         if result.get("ok") is False:
             ev["is_error"] = True
-        await self._send(ev)
+        # A reply queued between sockets will use the replacement connection.
+        # A replay there only needs another send if the queued one fails.
+        if call_id in self._waiting_results:
+            self._waiting_results[call_id] = True
+            return
+        if not call_id or self._ws is not None or self._closed:
+            await self._send(ev)
+            return
+        self._waiting_results[call_id] = False
+        try:
+            await self._send(ev)
+        except Exception:
+            if self._closed or not self._waiting_results[call_id]:
+                raise
+            await self._send(ev)
+        finally:
+            del self._waiting_results[call_id]
 
     async def events(self) -> AsyncIterator[LiveEvent]:
         sources: dict[str, str] = {}
