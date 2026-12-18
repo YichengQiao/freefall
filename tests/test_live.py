@@ -127,6 +127,17 @@ def test_position_counts_only_buttons_with_the_requested_name(role, target, name
     assert match_ax("7th button", rows)[0] is rows[6]
 
 
+@pytest.mark.parametrize("role, variant", [("AXTextField", "AXTextArea"), ("field", "combobox")])
+def test_ordinal_field_counts_all_matching_field_types(role, variant):
+    rows = [dict(role=role, title="City", x=10, y=20 * i, w=80, h=12) for i in range(8)]
+    rows[6]["role"] = variant
+    button = dict(rows[0], role="AXButton", y=5)
+    hidden = dict(rows[0], w=0, y=10)
+    for target in ("7th field", "7th field named City"):
+        assert match_ax(target, [button, hidden, *reversed(rows)])[0] is rows[6]
+        assert match_ax(target, rows[:6]) is None
+
+
 def test_position_respects_the_end_of_a_spoken_name():
     rows = [dict(role="button", title="Open", x=10, y=20 * i, w=80, h=12) for i in range(8)]
     rows[6]["title"] = "Preview"

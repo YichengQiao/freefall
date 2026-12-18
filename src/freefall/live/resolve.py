@@ -256,16 +256,17 @@ def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tup
         # wins (it is on top; the one behind may be covered), then the higher.
         s, c = max(scored, key=lambda sc: (sc[0], bool(sc[1].get("layer")), -sc[1].get("y", 0)))
         return c, s
-    # Ordinals: among good matches, keep the most common role (rows of
-    # results rather than the heading that also says "results"), then count
-    # in reading order.
-    group = [(s, c) for s, c in scored if s >= best - 0.15]
-    counts: dict[str, int] = {}
-    for _, c in group:
-        counts[c.get("role", "")] = counts.get(c.get("role", ""), 0) + 1
-    role = max(counts, key=lambda r: (counts[r], r in INTERACTIVE and r != "AXStaticText"))
+    # "7th field" counts every matching field, even when the seventh is
+    # a text area among text boxes. Only infer a role for less specific
+    # requests like "second result", where a heading can also say "results".
+    matches = [c for s, c in scored if s >= best - 0.15]
+    if not roles or (not named and content):
+        counts: dict[str, int] = {}
+        for c in matches:
+            counts[c.get("role", "")] = counts.get(c.get("role", ""), 0) + 1
+        roles = {max(counts, key=lambda r: (counts[r], r in INTERACTIVE and r != "AXStaticText"))}
     group = sorted(
-        (c for _, c in group if c.get("role", "") == role), key=lambda c: (round(c.get("y", 0) / 8), c.get("x", 0))
+        (c for c in matches if c.get("role", "") in roles), key=lambda c: (round(c.get("y", 0) / 8), c.get("x", 0))
     )
     if not group:
         return None
