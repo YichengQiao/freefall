@@ -331,6 +331,28 @@ def test_cumulative_usage_becomes_deltas():
     assert asyncio.run(run()) == [(100, 10), (50, 20)]
 
 
+@pytest.mark.parametrize("kind", ["interaction.completed", "interaction.cancelled", "interaction.canceled"])
+def test_terminal_usage_is_counted_before_close(kind):
+    sock = FakeSocket(
+        [
+            {"event_type": "interaction.status_update", "usage": {"input_tokens": 100, "output_tokens": 10}},
+            {"event_type": kind, "usage": {"total_output_tokens": 20}},
+        ]
+    )
+    b, _ = backend(sock)
+
+    async def run():
+        await b.connect("", TOOLS)
+        try:
+            return [e async for e in b.events()]
+        finally:
+            await b.close()
+
+    events = asyncio.run(run())
+    assert [e.kind for e in events] == ["usage", "usage", "closed"]
+    assert [(e.usage.in_text, e.usage.out_text) for e in events[:-1]] == [(100, 10), (0, 10)]
+
+
 async def _usage_deltas(b):
     await b.connect("", TOOLS)
     try:

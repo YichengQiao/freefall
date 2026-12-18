@@ -108,8 +108,8 @@ def fit_frame(frame: Frame, max_edge: int = MAX_EDGE) -> bytes:
 
 
 def usage_from(u: dict[str, Any]) -> Usage:
-    """Cumulative usage on `interaction.status_update`. Duplex bills by
-    session minute; token counts (thinking) are kept when the server sends them."""
+    """Cumulative usage on Duplex status and terminal events. Billing is by
+    session minute. Keep token counts (thinking) when the server sends them."""
     out = Usage()
     out.in_text = int(u.get("input_tokens") or u.get("total_input_tokens") or 0)
     out.out_text = int(u.get("output_tokens") or u.get("total_output_tokens") or 0)
@@ -402,20 +402,19 @@ class GeminiInteractionsBackend:
             return [LiveEvent("turn_complete")]
         if kind == "output.interrupted":  # gemini-live-1 only
             return [LiveEvent("interrupted")]
-        if kind in ("interaction.status_update", "interaction.completed"):
+        terminal = kind in ("interaction.completed", "interaction.cancelled", "interaction.canceled")
+        if kind == "interaction.status_update" or terminal:
             u = ev.get("usage")
             out = [LiveEvent("usage", usage=self._delta(usage_from(u)))] if isinstance(u, dict) else []
-            if kind == "interaction.completed":
+            if terminal:
                 out.append(LiveEvent("closed"))
             return out
-        if kind in ("interaction.cancelled", "interaction.canceled"):
-            return [LiveEvent("closed")]
         if kind == "error":
             return [LiveEvent("error", text=self._error_text(ev))]
         return []
 
     def _delta(self, total: Usage) -> Usage:
-        """Status updates carry cumulative usage; the agent sums deltas."""
+        """Convert cumulative usage to deltas for the agent to sum."""
         d = Usage()
         for k in total.__dataclass_fields__:
             v = max(0, getattr(total, k) - getattr(self._usage_seen, k))
