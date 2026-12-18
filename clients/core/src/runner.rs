@@ -35,17 +35,14 @@ pub struct Args {
     pub yes: bool,
 }
 
-const CLIENT_FLAGS: &[&str] = &[
-    "--brain",
-    "--text",
-    "--mode",
-    "--private",
-    "--seconds",
-    "--fake",
-    "--yes",
-    "--help",
-    "-h",
-];
+/// Platform-specific options must not split a shared flag from its value.
+pub fn takes_value(flag: &str) -> bool {
+    matches!(flag, "--brain" | "--text" | "--mode" | "--private" | "--seconds")
+}
+
+fn is_client_flag(flag: &str) -> bool {
+    takes_value(flag) || matches!(flag, "--fake" | "--yes" | "--help" | "-h")
+}
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut a = Args {
@@ -62,7 +59,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         // A missing value must never consume --fake and select the real desktop.
         let mut value = || match it.next() {
             Some(v) if flag == "--text" && v.trim().is_empty() => Err("--text needs a non-empty request".into()),
-            Some(v) if !v.trim().is_empty() && !CLIENT_FLAGS.contains(&v.as_str()) => Ok(v.clone()),
+            Some(v) if !v.trim().is_empty() && !is_client_flag(v) => Ok(v.clone()),
             _ => Err(format!("{flag} needs a value")),
         };
         match flag.as_str() {
