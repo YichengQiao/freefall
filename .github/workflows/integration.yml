@@ -1,0 +1,69 @@
+name: Intel CoreMedia SDK rebuild
+on:
+  push:
+    branches: [codex/intel-coremedia-sdk-rebuild]
+permissions:
+  contents: read
+jobs:
+  load:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [macos-15-intel, macos-26-intel]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 67d375713405aab12cea4bc5eadab121d822af71
+          persist-credentials: false
+      - name: Verify the Intel Python archive and the shared lock
+        run: |
+          set -eo pipefail
+          sw_vers
+          test "$(uname -m)" = x86_64
+          echo 'f75cc2d584183906a63eac8c99b6e2815d24ebe09bbc2d431e53ec048aaf1685  scripts/brain-lock.txt' | shasum -a 256 -c -
+          awk '/^pyobjc-/{part=1} part{print} !/\\$/{part=0}' scripts/brain-lock.txt > "$RUNNER_TEMP/objc.txt"
+          test "$(grep -c '^pyobjc-' "$RUNNER_TEMP/objc.txt")" = 9
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --proto '=https' 'https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.13.18%2B20261124-x86_64-apple-darwin-install_only_stripped.tar.gz' -o runtime.tar.gz
+          echo 'bb16e167ec9e38368118ce3e43ba2c7852fea2cdba16e1852555a8997747f78a  runtime.tar.gz' | shasum -a 256 -c -
+          tar xzf runtime.tar.gz
+          python/bin/python3 -I -B -c 'import platform; print(platform.machine(), platform.python_version()); assert (platform.machine(), platform.python_version()) == ("x86_64", "3.13.18")'
+      - name: Install only the nine locked PyObjC wheels
+        run: |
+          cd "$RUNNER_TEMP"
+          python/bin/python3 -I -m pip --isolated install --disable-pip-version-check --no-deps --require-hashes --only-binary=:all: -r objc.txt
+      - name: Reproduce the wheel failure and inspect the extension
+        run: |
+          set -eo pipefail
+          cd "$RUNNER_TEMP"
+          py="$PWD/python/bin/python3"
+          if env -i PATH=/usr/bin:/bin HOME="$HOME" "$py" -I -B -c 'import CoreMedia' 2>before; then exit 1; fi
+          grep -F 'Library not loaded: @rpath/libswiftCoreMedia.dylib' before
+          xcrun --show-sdk-version
+          xcodebuild -version
+      - name: Build only CoreMedia from the locked source distribution
+        run: |
+          set -eo pipefail
+          awk '/^(setuptools|packaging)==/{part=1} part{print} !/\\$/{part=0}' scripts/brain-lock.txt > "$RUNNER_TEMP/build.txt"
+          echo 'wheel==0.48.0 --hash=sha256:3217dcc807155e45db462d7ef2431f5ddda0d7273b700d05a67b271ceb1287ab' >> "$RUNNER_TEMP/build.txt"
+          cd "$RUNNER_TEMP"
+          awk '/^pyobjc-framework-coremedia==/{part=1} part{print} !/\\$/{part=0}' objc.txt > core.txt
+          grep -F 'bdfe430324b55c2e99455847261836d9e5086e42156530c0b1bb5009ea83fb08' core.txt
+          py="$PWD/python/bin/python3"
+          "$py" -I -m pip --isolated install --disable-pip-version-check --no-deps --require-hashes --only-binary=:all: -r build.txt
+          "$py" -I -m pip --isolated install --disable-pip-version-check --no-cache-dir --no-deps --require-hashes --no-binary=:all: --no-build-isolation --force-reinstall -r core.txt
+          otool -L python/lib/python3.13/site-packages/CoreMedia/_CoreMedia.*.so
+      - name: Check each framework in a fresh interpreter without capture or input
+        run: |
+          cd "$RUNNER_TEMP"
+          py="$PWD/python/bin/python3"
+          isolated() { env -i PATH=/usr/bin:/bin HOME="$HOME" "$py" -I -B -c "$1"; }
+          rc=0
+          isolated 'import CoreMedia as cm; t=cm.CMTimeMake(1,2); assert cm.CMTimeGetSeconds(t)==0.5; print("CoreMedia CMTime OK")' || rc=1
+          isolated 'import AVFoundation as av; print("AVFoundation",av.AVCaptureSession)' || rc=1
+          isolated 'import ScreenCaptureKit as sc; cfg=sc.SCStreamConfiguration.alloc().init(); assert cfg is not None; print("ScreenCaptureKit configuration OK")' || rc=1
+          isolated 'import CoreMedia, AVFoundation, ScreenCaptureKit; print("Combined import OK")' || rc=1
+          exit "$rc"
