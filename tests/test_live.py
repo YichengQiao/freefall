@@ -88,11 +88,22 @@ def test_position_can_precede_a_name_containing_an_ordinal():
     assert match_ax("the 7th button named 8th Street", [other, *reversed(rows)])[0] is rows[6]
 
 
-@pytest.mark.parametrize(("field", "link"), [("AXTextField", "AXLink"), ("field", "link")])
-def test_role_inside_an_ordinal_name_does_not_change_the_control_type(field, link):
-    wanted = dict(role=field, placeholder="First Link", x=10, y=40, w=80, h=12)
+@pytest.mark.parametrize(
+    ("request_role", "role", "link"),
+    [
+        ("field", "AXTextField", "AXLink"),
+        ("field", "field", "link"),
+        ("input", "field", "link"),
+        ("box", "combobox", "link"),
+        ("menu", "menuitem", "link"),
+        ("button", "AXButton", "AXLink"),
+    ],
+)
+def test_role_inside_an_ordinal_name_does_not_change_the_control_type(request_role, role, link):
+    wanted = dict(role=role, x=10, y=40, w=80, h=12)
+    wanted["placeholder" if request_role == "field" else "title"] = "First Link"
     other = dict(role=link, title="First Link", layer="popover", x=10, y=10, w=80, h=12)
-    target = 'field named "First Link"'
+    target = f'{request_role} named "First Link"'
     resolver = Resolver(AsyncMock(return_value=[other, wanted]), None, lambda: None)
     found = asyncio.run(resolver.find(target, wait_s=0))
     assert found and (found.x, found.y) == (50, 46)

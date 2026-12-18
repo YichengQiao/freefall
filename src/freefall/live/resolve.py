@@ -48,6 +48,13 @@ ROLE_WORDS: dict[str, set[str]] = {
     "tab": {"AXTab", "AXRadioButton"},
     "menu": {"AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXMenuBarItem"},
 }
+# For an explicit name, match the requested control type on both AX and the
+# Rust clients. A link can act like a button, but it isn't the named button.
+NAMED_ROLES = {
+    word: roles | ({"field", "combobox"} if roles == TEXT_ROLES else {word}) for word, roles in ROLE_WORDS.items()
+}
+NAMED_ROLES["button"] = {"AXButton", "AXMenuButton", "AXPopUpButton", "button"}
+NAMED_ROLES["menu"].add("menuitem")
 ORDINALS = {
     "first": 1,
     "1st": 1,
@@ -184,9 +191,7 @@ def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tup
             roles = (roles or set()) | ROLE_WORDS[t]
     content = [t for t in toks if t not in STOP and t not in ORDINALS and t not in ROLE_WORDS]
     if named:
-        # "Link" in a field's name must not select a link. Rust clients send short roles.
-        if roles:
-            roles.update(t for t in toks if t in ROLE_WORDS)
+        roles = {role for t in toks for role in NAMED_ROLES.get(t, ())}
         name = named[1]
         candidates = [
             c
