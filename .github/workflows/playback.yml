@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   playback:
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -20,32 +20,18 @@ jobs:
           uname -m
           swift --version
           xcodebuild -version
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: walidboulanouar/freefall
-          ref: 67d375713405aab12cea4bc5eadab121d822af71
-          path: upstream
-          persist-credentials: false
-      - name: Upstream Swift suite
-        working-directory: upstream
-        run: make ci-swift
-      - name: PR Swift suite
+      - name: Playback restart and diagnostic report tests
+        run: |
+          set -eo pipefail
+          app/scripts/test.sh --filter 'LivePlayback|reportKeepsLastLiveCounts' 2>&1 | tee "$RUNNER_TEMP/playback.log"
+          grep -F 'restartWithStopAcknowledgement' "$RUNNER_TEMP/playback.log"
+      - name: Repeat the existing cloud speech test in isolation
+        run: |
+          set -eo pipefail
+          for i in {1..10}; do
+            app/scripts/test.sh --skip-build --filter cloudVoiceStreamsAndStartsOnTheFirstChunk 2>&1 | tee "$RUNNER_TEMP/cloud-$i.log"
+            grep -F 'cloudVoiceStreamsAndStartsOnTheFirstChunk() passed' "$RUNNER_TEMP/cloud-$i.log"
+          done
+      - name: Full macOS build and test suite
         if: "!cancelled()"
         run: make ci-swift
-      - name: Summarize crashed test frames
-        if: failure()
-        run: |
-          sleep 5
-          python3 - <<'PY'
-          import json, pathlib
-          for f in (pathlib.Path.home() / 'Library/Logs/DiagnosticReports').glob('*.ips'):
-              if 'freefall' not in f.name.lower() and 'xctest' not in f.name.lower() and 'swift' not in f.name.lower(): continue
-              with f.open() as h:
-                  h.readline()
-                  d = json.load(h)
-              print(f.name, d.get('exception',{}).get('signal'))
-              for thread in d.get('threads', []):
-                  if thread.get('triggered'):
-                      for frame in thread.get('frames',[])[:24]:
-                          print(str(frame.get('symbol','?'))[:200])
-          PY
