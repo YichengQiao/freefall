@@ -597,6 +597,68 @@ def test_duplex_replay_while_the_interruption_reply_waits_for_reconnect(first_se
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("blocked_frame", ["input.audio.append", "function_result"])
+def test_duplex_replay_does_not_delay_speech_behind_a_busy_writer(blocked_frame):
+    async def run():
+        agent, _, sock, started, ran = _duplex_agent()
+        agent.tool_find = AsyncMock(return_value={"ok": True})
+        find = {"event_type": "function_call", "call_id": "c1", "name": "find"}
+        act = {
+            "event_type": "function_call",
+            "call_id": "c2",
+            "name": "act",
+            "arguments": {"lines": ["press tab", "press up"]},
+        }
+        await agent.backend.connect("", TOOLS)
+        events = agent.backend.events()
+        writing, release = asyncio.Event(), asyncio.Event()
+        send = sock.send
+
+        async def hold_write(raw):
+            if json.loads(raw)["event_type"] == blocked_frame:
+                writing.set()
+                await release.wait()
+            await send(raw)
+
+        async def dispatch(*batch):
+            _push(sock, {"events": list(batch)})
+            for _ in batch:
+                await agent._on_event(await anext(events))
+
+        sock.send = hold_write
+        audio = None
+        try:
+            async with asyncio.timeout(3):
+                await dispatch(act)
+                await started.wait()
+                if blocked_frame == "input.audio.append":
+                    audio = asyncio.create_task(agent.backend.send_audio(pcm(240), 24000))
+                    await writing.wait()
+                await dispatch(find)
+                await writing.wait()
+                await asyncio.sleep(0)  # let find finish if audio owns the writer
+                assert "c1" in agent._answered and not _results(sock)
+                # The replay must not hold up speech while the reply is queued or in send().
+                await dispatch(find, USER_TALKS)
+                assert agent.repeated_calls == 1 and agent.metrics.speech_events
+                release.set()
+                await asyncio.gather(*agent.tasks, return_exceptions=True)
+            assert ran == [["press tab"]]
+            agent.tool_find.assert_awaited_once()
+            assert sock.kinds().count("function_result") == 2
+            assert _results(sock) == {
+                "c1": {"ok": True},
+                "c2": {"ok": False, "error": "stopped: the user started talking over you"},
+            }
+        finally:
+            release.set()
+            if audio is not None:
+                await audio
+            await agent.close()
+
+    asyncio.run(run())
+
+
 def test_duplex_speech_does_not_cut_off_a_reply_already_being_sent():
     async def run():
         agent, _, sock, _, _ = _duplex_agent()
