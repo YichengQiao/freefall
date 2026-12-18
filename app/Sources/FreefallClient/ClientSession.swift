@@ -963,7 +963,11 @@ public final class ClientSession {
         case EventType.liveState:
             if let l = try? env.payload(LiveState.self) {
                 live = l.on ? l : nil
-                if !l.on { flushVoice(.ended) }
+                if l.on {
+                    playback.confirmStart()
+                } else {
+                    flushVoice(.ended)
+                }
                 overlay?.model.set(state: l.on && config.sendsMicrophone ? .listening : .idle)
                 if let e = l.error { overlay?.model.showError(e) }
                 events.liveState(l)

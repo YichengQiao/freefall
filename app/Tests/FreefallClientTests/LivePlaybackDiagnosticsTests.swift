@@ -37,6 +37,49 @@ import Testing
         #expect(log.snapshot == DiagnosticReport.LivePlayback())
     }
 
+    @Test(arguments: [false, true])
+    func restartWithStopAcknowledgement(afterStart: Bool) throws {
+        let log = LivePlaybackDiagnostics()
+        log.begin()
+        log.confirmStart()
+        let old = try #require(log.scheduled())
+        log.flush(.stopped)
+        if !afterStart { log.flush(.ended) }
+        log.begin()
+        if afterStart { log.flush(.ended) }
+        log.confirmStart()
+        log.receive(bytes: 1_920, dropped: false)
+        let current = try #require(log.scheduled())
+        log.playedBack(old)
+        log.playedBack(current)
+        let counts = try #require(log.snapshot)
+        #expect(counts.received == 1 && counts.bytes == 1_920)
+        #expect(counts.scheduled == 1 && counts.playedBack == 1)
+        #expect(counts.flushes.isEmpty)
+    }
+
+    @Test func confirmationPreservesEarlyAudioAndCannotReopenAnEndedSession() throws {
+        let log = LivePlaybackDiagnostics()
+        log.begin()
+        log.receive(bytes: 48, dropped: false)
+        let ticket = try #require(log.scheduled())
+        log.confirmStart()
+        log.playedBack(ticket)
+        #expect(log.snapshot?.playedBack == 1)
+        log.flush(.ended)
+        log.confirmStart()
+        #expect(log.scheduled() == nil)
+    }
+
+    @Test func lateStartAfterStopDoesNotResumeCounting() {
+        let log = LivePlaybackDiagnostics()
+        log.begin()
+        log.flush(.ended)
+        log.flush(.stopped)
+        log.confirmStart()
+        #expect(log.scheduled() == nil)
+    }
+
     @Test func distinguishDroppedBuffersFromAnIdleEngineOrPlayer() throws {
         let log = LivePlaybackDiagnostics()
         log.begin()

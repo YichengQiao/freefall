@@ -10,6 +10,7 @@ final class LivePlaybackDiagnostics: @unchecked Sendable {
     private var counts = Counts()
     private var generation = 0
     private var active = false
+    private var awaitingStart = false
 
     var snapshot: DiagnosticReport.LivePlayback? {
         lock.withLock { generation == 0 ? nil : counts }
@@ -17,10 +18,25 @@ final class LivePlaybackDiagnostics: @unchecked Sendable {
 
     func begin() {
         lock.withLock {
-            generation += 1
-            counts = Counts()
-            active = true
+            awaitingStart = true
+            resetCounts()
         }
+    }
+
+    /// A previous stop can be acknowledged between our start request and Live-on.
+    /// Keep any early audio unless that acknowledgement closed the new counters.
+    func confirmStart() {
+        lock.withLock {
+            guard awaitingStart else { return }
+            awaitingStart = false
+            if !active { resetCounts() }
+        }
+    }
+
+    private func resetCounts() {
+        generation += 1
+        counts = Counts()
+        active = true
     }
 
     func receive(bytes: Int, dropped: Bool) {
@@ -59,6 +75,7 @@ final class LivePlaybackDiagnostics: @unchecked Sendable {
 
     func flush(_ reason: FlushReason) {
         lock.withLock {
+            if reason == .stopped { awaitingStart = false }
             guard active else { return }
             // Invalidate callbacks before node.stop() can release pending buffers.
             generation += 1
