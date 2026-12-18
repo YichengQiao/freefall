@@ -1,0 +1,69 @@
+name: Mac drawing completion checks
+on:
+  push:
+    branches: [codex/check-drawing-order]
+permissions:
+  contents: read
+jobs:
+  flight:
+    runs-on: macos-26-intel
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 67d375713405aab12cea4bc5eadab121d822af71
+          path: upstream
+          persist-credentials: false
+      - name: Reproduce a partial drawing batch with slow fake lookups
+        working-directory: upstream
+        run: |
+          set -eo pipefail
+          sw_vers
+          swift --version
+          file=app/Tests/FreefallClientTests/DrawClientTests.swift
+          slow() {
+            sed -i '' '/func limitsOnScreen()/,/0\.\.<30/s/^        let (s, done, _) = session()$/        let (s, done, _) = session(); let lookup = s.drawLookup; s.drawLookup = { p, pid, window in Thread.sleep(forTimeInterval: 0.25); return lookup(p, pid, window) }/' "$file"
+            grep -F 'Thread.sleep' "$file"
+          }
+          slow
+          if app/scripts/test.sh --filter limitsOnScreen > "$RUNNER_TEMP/before" 2>&1; then exit 1; fi
+          tail -18 "$RUNNER_TEMP/before"
+          grep -F 'DrawLimits.maxOnScreen' "$RUNNER_TEMP/before"
+          git restore "$file"
+          git apply ../draw.patch
+          slow
+          app/scripts/test.sh --filter limitsOnScreen
+      - name: Drop only the final circle acknowledgement
+        if: "!cancelled()"
+        working-directory: upstream
+        run: |
+          set -eo pipefail
+          file=app/Tests/FreefallClientTests/DrawClientTests.swift
+          git restore "$file"
+          git apply ../draw.patch
+          sed -i '' 's/c, out in done.value.append/c, out in if c.line == "circle 100 100 34" { return }; done.value.append/' "$file"
+          if app/scripts/test.sh --filter limitsOnScreen > "$RUNNER_TEMP/missing" 2>&1; then exit 1; fi
+          tail -18 "$RUNNER_TEMP/missing"
+          grep -F 'Drawing batch stalled after 29 of 30' "$RUNNER_TEMP/missing"
+      - name: Test exact drawing patch
+        if: "!cancelled()"
+        working-directory: upstream
+        run: |
+          set -eo pipefail
+          git restore app/Tests/FreefallClientTests/DrawClientTests.swift
+          git apply ../draw.patch
+          git diff --check
+          git diff | shasum -a 256
+          app/scripts/test.sh --filter DrawClientTests
+          make ci-swift
+      - name: Test drawing and flight patches together
+        if: "!cancelled()"
+        working-directory: upstream
+        run: |
+          git apply ../flight.patch
+          git diff --check
+          make ci-swift
