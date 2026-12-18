@@ -113,8 +113,13 @@ INTERACTIVE = (
 )
 
 
-def _has_visible_name(c: dict, name: str) -> bool:
-    return any(" ".join(str(c.get(k) or "").casefold().split()) == name for k in ("title", "label", "placeholder"))
+def _control_labels(c: dict) -> tuple[str, ...]:
+    return tuple(" ".join(str(c.get(k) or "").casefold().split()) for k in ("title", "label", "placeholder"))
+
+
+def _numbered_suffix(name: str) -> str | None:
+    match = re.fullmatch(r"[0-9]+(?:st|nd|rd|th) (.+)", name)
+    return match[1] if match else None
 
 
 def _ordinal_name(target: str, candidates: list[dict]) -> tuple[str, str] | None:
@@ -129,7 +134,7 @@ def _ordinal_name(target: str, candidates: list[dict]) -> tuple[str, str] | None
         request = ""
         if tail.lower() in ROLE_WORDS:
             name, request = head, tail
-        if name.casefold().startswith("the ") and not any(_has_visible_name(c, name.casefold()) for c in candidates):
+        if name.casefold().startswith("the ") and not any(name.casefold() in _control_labels(c) for c in candidates):
             name = name[4:]
     closing = {'"': '"', "'": "'", "“": "”", "‘": "’"}.get(name[:1])
     quoted = closing and closing in name[1:]
@@ -144,8 +149,23 @@ def _ordinal_name(target: str, candidates: list[dict]) -> tuple[str, str] | None
         terms = set(re.findall(r"\w+", name))
         if not terms.difference(ORDINALS, ROLE_WORDS, STOP, {"result", "results"}):
             return None
-        if not any(_has_visible_name(c, name) for c in candidates):
-            return None
+        if not any(name in _control_labels(c) for c in candidates):
+            # In a series like "8th Avenue", "9th Avenue", a missing "7th Avenue"
+            # must not silently become the seventh row. An unrelated heading or
+            # a single numbered label is not evidence of such a series.
+            suffix = _numbered_suffix(name)
+            if not suffix:
+                return None
+            roles = NAMED_ROLES.get(request.casefold())
+            labels = {
+                label
+                for c in candidates
+                if not roles or c.get("role") in roles
+                for label in _control_labels(c)
+                if label
+            }
+            if suffix in labels or sum(_numbered_suffix(label) == suffix for label in labels) < 2:
+                return None
     return request, name
 
 
@@ -212,10 +232,12 @@ def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tup
         if t in ROLE_WORDS:
             roles = (roles or set()) | ROLE_WORDS[t]
     content = [t for t in toks if t not in STOP and t not in ORDINALS and t not in ROLE_WORDS]
-    if named:
+    if named or (ordinal is not None and roles and not content):
+        # Count "7th link" using the same AX and short client roles as a named link.
         roles = {role for t in toks for role in NAMED_ROLES.get(t, ())}
+    if named:
         name = named[1]
-        candidates = [c for c in candidates if (not roles or c.get("role") in roles) and _has_visible_name(c, name)]
+        candidates = [c for c in candidates if (not roles or c.get("role") in roles) and name in _control_labels(c)]
         content.extend(words(name))
     scored = [(score_candidate(content, roles, c), c) for c in candidates]
     scored = [(s, c) for s, c in scored if s > 0]

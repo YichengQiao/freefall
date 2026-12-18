@@ -153,6 +153,35 @@ def test_quoted_ordinal_without_a_name_marker_still_requires_the_visible_name_an
     assert match_ax("7th Avenue link", [other, *links])[0] is links[2]
 
 
+@pytest.mark.parametrize("target", ["7th Avenue", "the 7th Avenue link", "7th 上海 link"])
+def test_missing_numbered_name_does_not_select_another_number(target):
+    street = "上海" if "上海" in target else "Avenue"
+    rows = [dict(role="AXLink", title=f"{n}th {street}", x=20, y=20 * n, w=80, h=16) for n in range(10, 18)]
+    rows[0]["id"] = f"7th {street}"  # only visible names count
+    resolver = Resolver(AsyncMock(return_value=rows[::-1]), None, lambda: None)
+    assert asyncio.run(resolver.find(target, wait_s=0)) is None
+    assert match_ax("7th link", rows)[0] is rows[6]
+
+
+@pytest.mark.parametrize("role", ["link", "field", "button"])
+def test_ordinal_counts_short_client_roles(role):
+    rows = [dict(role=role, label=f"Row {i}", x=20, y=20 * i, w=80, h=16) for i in range(1, 9)]
+    assert match_ax(f"7th {role}", rows[::-1])[0] is rows[6]
+    assert match_ax(f"seventh {role}", rows[::-1])[0] is rows[6]
+    assert match_ax(f"9th {role}", rows) is None
+
+
+def test_numbered_headings_do_not_prevent_counting_links():
+    rows = [dict(role="AXLink", title=f"Chapter {i}", x=20, y=20 * i, w=80, h=16) for i in range(1, 4)]
+    headings = [dict(rows[0], role="AXStaticText", title=n) for n in ("1st Chapter", "3rd Chapter")]
+    assert match_ax("2nd chapter link", headings + rows)[0] is rows[1]
+
+
+def test_an_ordinal_can_still_count_repeated_labels():
+    rows = [dict(role="AXLink", title="Download", x=20, y=20 * i, w=80, h=16) for i in range(8)]
+    assert match_ax("7th Download link", rows)[0] is rows[6]
+
+
 def test_quoted_ordinal_rejects_a_missing_label_instead_of_counting():
     rows = [dict(role="AXLink", title="9th Avenue", x=20, y=i * 20, w=80, h=16) for i in range(8)]
     assert match_ax('"7th Avenue" link', rows) is None
