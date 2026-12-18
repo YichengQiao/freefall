@@ -1,0 +1,72 @@
+name: X11 fixture with and without Xfwm4
+on:
+  push:
+    branches: [codex/check-xfwm4-fixture]
+permissions:
+  contents: read
+jobs:
+  display:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 67d375713405aab12cea4bc5eadab121d822af71
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Set up X11, GTK, Xfwm4 and the offline test brain
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends xvfb at-spi2-core dbus dbus-x11 python3-gi gir1.2-gtk-3.0 xfwm4 x11-utils
+          dpkg-query -W xfwm4 xvfb
+          python -m pip install --disable-pip-version-check -e ".[dev]"
+          echo "FREEFALL_PYTHON=$(python -c 'import sys;print(sys.executable)')" >> "$GITHUB_ENV"
+          rustup toolchain install 1.98.1 --profile minimal --no-self-update
+          rustup default 1.98.1
+          cargo test --locked --manifest-path clients/Cargo.toml -p freefall-linux --test xvfb_e2e --no-run
+      - name: Prepare isolated window manager checks
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("clients/linux/scripts/e2e.sh")
+          text=p.read_text()
+          anchor='start_fixture "$SCRATCH/target.json"'
+          assert text.count(anchor)==1
+          test=r'''export XDG_CONFIG_HOME="$SCRATCH/config"
+          xfwm4 --compositor="$COMPOSITOR" >"$SCRATCH/xfwm.log" 2>&1 &
+          manager=$!
+          PIDS+=("$manager")
+          for attempt in $(seq 100); do
+            if xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id # 0x'; then break; fi
+            sleep .05
+          done
+          kill -0 "$manager" || { cat "$SCRATCH/xfwm.log"; exit 1; }
+          xprop -root _NET_SUPPORTING_WM_CHECK | grep 'window id # 0x'
+          /usr/bin/python3 - <<'CHECK'
+          import ctypes as c, os
+          x = c.CDLL('libX11.so.6')
+          x.XOpenDisplay.restype=c.c_void_p
+          d=c.c_void_p(x.XOpenDisplay(None))
+          assert d.value
+          selection=x.XInternAtom(d,b'_NET_WM_CM_S0',0)
+          active=bool(x.XGetSelectionOwner(d,selection))
+          print("Compositor selection active:",active,flush=True)
+          assert active == (os.environ['COMPOSITOR']=='on')
+          CHECK
+
+          '''
+          out=p.with_name("xfwm-fixture.sh")
+          out.write_text(text.replace(anchor,test+anchor))
+          out.chmod(0o755)
+          PY
+      - name: Baseline Xvfb
+        run: clients/linux/scripts/e2e.sh
+      - name: Xfwm4 without compositing
+        if: "!cancelled()"
+        run: COMPOSITOR=off clients/linux/scripts/xfwm-fixture.sh
+      - name: Xfwm4 with compositing
+        if: "!cancelled()"
+        run: COMPOSITOR=on clients/linux/scripts/xfwm-fixture.sh
