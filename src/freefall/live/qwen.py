@@ -73,8 +73,8 @@ class QwenOmniBackend(OpenAIRealtimeBackend):
 
     async def send_frame(self, frame: Frame, note: str = "") -> bool:
         # The screen pump can run before the first microphone packet.
-        # Qwen requires an audio append first on each connection.
-        if not self._audio_started:
+        # Wait for audio only on an open connection. _send reports a missing socket.
+        if self._ws is not None and not self._audio_started:
             return False
         await self._send({"type": "input_image_buffer.append", "image": frame.b64()})
         self.frames_sent += 1
