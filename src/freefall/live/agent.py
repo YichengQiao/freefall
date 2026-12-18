@@ -401,7 +401,10 @@ class LiveAgent:
                 await asyncio.sleep(min(wait, 0.1))
             f = ring.newest()
             last_seq = f.seq
-            if self.frame_held(f):
+            # A headless Qwen session never gets audio. Avoid decoding every
+            # frame when the provider already knows it cannot send it.
+            can_send = getattr(self.backend, "can_send_screen", None)
+            if self.frame_held(f) or (can_send is not None and not can_send(f)):
                 self.metrics.frames_skipped += 1
                 continue
             try:

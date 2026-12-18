@@ -80,6 +80,26 @@ def test_qwen_small_frame_is_unchanged_and_does_not_inherit_the_openai_burst():
     asyncio.run(run())
 
 
+def test_qwen_skips_decoding_until_audio_and_for_oversized_dimensions(monkeypatch):
+    async def run():
+        b = QwenOmniBackend(api_key="fake")
+        b._ws = AsyncMock()
+        small = screen((32, 24), busy=False)
+        large = screen((1920, 1081), busy=False)
+        decode = Mock(wraps=Image.open)
+        monkeypatch.setattr(Image, "open", decode)
+
+        assert (await pump(b, small)).metrics.frames_skipped == 1
+        await b.send_audio(bytes(960), 16000)
+        assert (await pump(b, large)).metrics.frames_skipped == 1
+        decode.assert_not_called()
+        assert (await pump(b, small)).metrics.frames_sent == 1
+        decode.assert_called_once()
+        assert json.loads(b._ws.send.await_args.args[0])["image"] == small.b64()
+
+    asyncio.run(run())
+
+
 def test_qwen_rechecks_a_hold_after_encoding(monkeypatch):
     async def run():
         b = await after_audio()
