@@ -86,6 +86,15 @@ def test_windows_paths_need_a_recognized_browser_executable(app):
     assert instant.match("reload", platform="windows", app=app) is None
 
 
+@pytest.mark.parametrize(
+    "exe", ["Firefox Helper.exe", "Google Chrome Installer.exe", "Brave Update.EXE", "Microsoft Edge WebView2.exe"]
+)
+def test_windows_browser_helpers_do_not_get_shortcuts_by_name_or_path(exe):
+    for app in (exe, "C:\\Apps\\" + exe):
+        for text in BROWSER_PHRASES:
+            assert instant.match(text, platform="windows", app=app) is None, (app, text)
+
+
 def test_windows_reload_with_a_full_target_path_needs_no_model(monkeypatch):
     as_brain_host(monkeypatch, "windows")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)

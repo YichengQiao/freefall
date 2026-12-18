@@ -139,13 +139,17 @@ def is_browser(app: str | None, *, platform: str | None = None) -> bool:
     if not isinstance(app, str):
         return False
     name = app.strip().lower()
+    windows = resolve_platform(platform) == "windows"
     if "\\" in name or "/" in name:
-        # Windows --private accepts an executable path. Only display names
-        # can have edition suffixes (avoid matching e.g. Firefox Helper.exe).
         path = PureWindowsPath(name)
-        if resolve_platform(platform) != "windows" or not path.is_absolute() or path.suffix != ".exe":
+        if not windows or not path.is_absolute() or path.suffix != ".exe":
             return False
-        return path.stem in _BROWSER_NAMES or bool(re.fullmatch(_BROWSER_FAMILY, path.stem))
+        name = path.name
+    if windows and name.endswith(".exe"):
+        # A Windows target can be a basename or a full path. Only display
+        # names allow edition suffixes, or Firefox Helper.exe would match.
+        stem = name.removesuffix(".exe")
+        return stem in _BROWSER_NAMES or bool(re.fullmatch(_BROWSER_FAMILY, stem))
     name = name.removesuffix(".exe").strip()
     return name in _BROWSER_NAMES or bool(_BROWSER_DISPLAY_NAME.fullmatch(name))
 
