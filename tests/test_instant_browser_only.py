@@ -95,6 +95,15 @@ def test_windows_browser_helpers_do_not_get_shortcuts_by_name_or_path(exe):
             assert instant.match(text, platform="windows", app=app) is None, (app, text)
 
 
+@pytest.mark.parametrize(
+    "app", ["Firefox Installer", "Google Chrome Update", "Brave Helper", "Microsoft Edge WebView2"]
+)
+def test_windows_private_executable_stems_are_not_display_names(app):
+    for text in BROWSER_PHRASES:
+        assert instant.match(text, platform="windows", app=app, private_target=True) is None
+    assert instant.match("undo", platform="windows", app=app, private_target=True).keys == ("control", "z")
+
+
 def test_windows_reload_with_a_full_target_path_needs_no_model(monkeypatch):
     as_brain_host(monkeypatch, "windows")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
@@ -179,12 +188,22 @@ def test_reload_with_a_browser_in_front_runs_locally(monkeypatch):
     assert net.calls == []
 
 
-@pytest.mark.parametrize("target, front, instant_reload", [("Xcode", "Safari", False), ("Google Chrome", None, True)])
-def test_the_target_app_decides_over_the_frontmost_report(monkeypatch, target, front, instant_reload):
+@pytest.mark.parametrize(
+    "platform, target, front, instant_reload",
+    [
+        ("macos", "Xcode", "Safari", False),
+        ("macos", "Google Chrome", None, True),
+        ("macos", "Firefox Developer Edition", "Mail", True),
+        ("windows", "Firefox Installer", "Firefox", False),
+        ("windows", "Firefox", "Code", True),
+        ("windows", None, "Firefox Developer Edition", True),
+    ],
+)
+def test_the_target_app_decides_over_the_frontmost_report(monkeypatch, platform, target, front, instant_reload):
     """With a target app, input goes there: a Safari report in front does
     not make reload instant when the target is Xcode, and a browser target
     needs no report."""
-    as_brain_host(monkeypatch, "macos")
+    as_brain_host(monkeypatch, platform)
     seen, models = [], []
     real = instant.match
 
@@ -201,6 +220,7 @@ def test_the_target_app_decides_over_the_frontmost_report(monkeypatch, target, f
     async def run():
         async with client("dry-run") as (ws, s):
             s.target_app = target
+            s.capture_mode = "app" if target else "screen"
             await send(ws, "client.state", held=[], frontmost_app=front)
             await send(ws, "input.text.append", text="reload")
             if instant_reload:
@@ -209,5 +229,5 @@ def test_the_target_app_decides_over_the_frontmost_report(monkeypatch, target, f
                 await until(ws, "error")
 
     asyncio.run(run())
-    assert seen == [target]
+    assert seen == [target or front]
     assert bool(models) is not instant_reload
