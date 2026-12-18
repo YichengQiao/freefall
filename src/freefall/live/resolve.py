@@ -113,18 +113,40 @@ INTERACTIVE = (
 )
 
 
-def _ordinal_name(target: str) -> tuple[str, str] | None:
-    """Split 'the 7th field named "8th Link" please' into the request and the literal name."""
+def _has_visible_name(c: dict, name: str) -> bool:
+    return any(" ".join(str(c.get(k) or "").casefold().split()) == name for k in ("title", "label", "placeholder"))
+
+
+def _ordinal_name(target: str, candidates: list[dict]) -> tuple[str, str] | None:
+    """Separate the requested position and role from a name like '7th Avenue'."""
     marker = NAME_MARKER.search(target)
-    if not marker:
-        return None
-    name = target[marker.end() :].strip()
+    if marker:
+        request, name = target[: marker.start()], target[marker.end() :].strip()
+    else:
+        # A spoken name can stand alone or be followed by the control type.
+        name = " ".join(target.split())
+        head, _, tail = name.rpartition(" ")
+        request = ""
+        if tail.lower() in ROLE_WORDS:
+            name, request = head, tail
+        if name.casefold().startswith("the ") and not any(_has_visible_name(c, name.casefold()) for c in candidates):
+            name = name[4:]
     closing = {'"': '"', "'": "'", "“": "”", "‘": "’"}.get(name[:1])
-    if closing and closing in name[1:]:
+    quoted = closing and closing in name[1:]
+    if quoted:
         name = name[1 : name.rindex(closing)]
     if not any(t in ORDINALS for t in words(name)):
         return None
-    return target[: marker.start()], " ".join(name.casefold().split())
+    name = " ".join(name.casefold().split())
+    if not marker and not quoted:
+        # Keep counting for "7th link" and "7th result". Otherwise require
+        # the complete visible name, including words outside the ASCII tokenizer.
+        terms = set(re.findall(r"\w+", name))
+        if not terms.difference(ORDINALS, ROLE_WORDS, STOP, {"result", "results"}):
+            return None
+        if not any(_has_visible_name(c, name) for c in candidates):
+            return None
+    return request, name
 
 
 def words(text: str) -> list[str]:
@@ -181,7 +203,7 @@ def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) ->
 def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tuple[dict, float] | None:
     """Best AX candidate for a description, with ordinals ("second result")."""
     toks = words(target)
-    named = _ordinal_name(target)
+    named = _ordinal_name(target, candidates) if any(t in ORDINALS for t in toks) else None
     if named:
         toks = words(named[0])
     ordinal = next((ORDINALS[t] for t in toks if t in ORDINALS), None)
@@ -193,12 +215,7 @@ def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tup
     if named:
         roles = {role for t in toks for role in NAMED_ROLES.get(t, ())}
         name = named[1]
-        candidates = [
-            c
-            for c in candidates
-            if (not roles or c.get("role") in roles)
-            and any(" ".join(str(c.get(k) or "").casefold().split()) == name for k in ("title", "label", "placeholder"))
-        ]
+        candidates = [c for c in candidates if (not roles or c.get("role") in roles) and _has_visible_name(c, name)]
         content.extend(words(name))
     scored = [(score_candidate(content, roles, c), c) for c in candidates]
     scored = [(s, c) for s, c in scored if s > 0]

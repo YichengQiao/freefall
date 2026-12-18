@@ -132,6 +132,38 @@ def test_ordinal_name_preserves_non_ascii_text():
     assert match_ax('button named "7th 上海"', [other, wanted])[0] is wanted
 
 
+@pytest.mark.parametrize(
+    "target", ["7th Avenue", "7th Avenue link", "'7th Avenue' link", "the 7th Avenue link", "7th 上海 link"]
+)
+def test_visible_ordinal_name_can_be_on_a_different_row(target):
+    street = "上海" if "上海" in target else "Avenue"
+    numbers = ["2nd", "3rd", "5th", "6th", "7th", "8th", "9th", "10th"]
+    rows = [dict(role="AXLink", title=f"{n} {street}", x=20, y=20 * i, w=80, h=16) for i, n in enumerate(numbers, 1)]
+    resolver = Resolver(AsyncMock(return_value=rows[::-1]), None, lambda: None)
+    found = asyncio.run(resolver.find(target, wait_s=0))
+    assert found and (found.x, found.y) == (60, 108)
+    assert match_ax("7th link", rows)[0] is rows[6]
+
+
+def test_quoted_ordinal_without_a_name_marker_still_requires_the_visible_name_and_role():
+    other = dict(role="button", label="7th Avenue", x=0, y=0, w=80, h=16, layer="popover")
+    links = [dict(role="link", label="9th Avenue", id="7th Avenue", x=20, y=i * 20, w=80, h=16) for i in range(8)]
+    assert match_ax("‘7th Avenue’ link", [other, *links]) is None
+    links[2]["label"] = "7TH  Avenue"
+    assert match_ax("7th Avenue link", [other, *links])[0] is links[2]
+
+
+def test_quoted_ordinal_rejects_a_missing_label_instead_of_counting():
+    rows = [dict(role="AXLink", title="9th Avenue", x=20, y=i * 20, w=80, h=16) for i in range(8)]
+    assert match_ax('"7th Avenue" link', rows) is None
+
+
+def test_ordinal_result_and_role_still_count_even_with_a_matching_label():
+    for noun in ("result", "link"):
+        rows = [dict(role="AXLink", title=f"{i}th {noun}", x=20, y=i * 20, w=80, h=16) for i in range(7, 16)]
+        assert match_ax(f"7th {noun}", rows)[0] is rows[6]
+
+
 def test_voiced_and_resample():
     assert voiced(tone(0.04)) and not voiced(silence(0.04))
     out = resample_pcm16(tone(0.1), 24000, 16000)
