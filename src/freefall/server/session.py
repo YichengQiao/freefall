@@ -761,6 +761,9 @@ class Session:
                         # The JPEG comes first: until this arrives, _settle
                         # cannot tell whether the frame says when it was captured.
                         f.meta["meta_received"] = True
+                        # This client sends metadata: later frames wait for
+                        # theirs, however late (ring.wait_change_after).
+                        self.ring.sends_meta = True
                 # Readers wake on a push; this frame may only match now that
                 # its capture time is known (_settle, ring.shows_after).
                 self.ring.notify()
