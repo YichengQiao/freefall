@@ -1,0 +1,33 @@
+name: macOS Python coverage and everyday requests
+on:
+  push:
+    branches: [codex/macos-bench-2085]
+permissions:
+  contents: read
+jobs:
+  python-macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: YichengQiao/freefall
+          ref: c1bb6b12237681597168de5a2717d7b7c37f5a88
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Run the repository Python gate
+        run: |
+          set -eu
+          sw_vers
+          uname -m
+          python -V
+          test "$(git rev-parse HEAD)" = "c1bb6b12237681597168de5a2717d7b7c37f5a88"
+          make ci-python
+      - name: Report the benchmark scores separately
+        if: "!cancelled()"
+        run: |
+          .venv/bin/python -m pytest -q -s tests/bench/everyday_requests
