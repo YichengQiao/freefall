@@ -67,6 +67,13 @@ fn disclosure_on(a: &Args, display: Option<u32>) -> String {
 /// Windows backends (Windows only).
 pub fn main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--check-capture") {
+        if args.len() != 1 {
+            eprintln!("use --check-capture on its own");
+            return 2;
+        }
+        return runner::exit_code(check_capture());
+    }
     // A local query only. Never start the brain, capture, or install hooks.
     if args.iter().any(|arg| arg == "--list-apps") {
         if args.len() != 1 {
@@ -89,6 +96,7 @@ pub fn main() -> i32 {
             if e.ends_with(runner::USAGE) {
                 eprintln!("       --list-displays or --display N (full screen only)");
                 eprintln!("       freefall-windows --list-apps    list local names for --private");
+                eprintln!("       freefall-windows --check-capture    check support locally without taking a frame");
             }
             return 2;
         }
@@ -140,9 +148,22 @@ fn list_apps() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn check_capture() -> Result<(), String> {
+    win::init()?;
+    win::capture::check_support()?;
+    println!("Windows.Graphics.Capture reports support in this session. No frame was captured.");
+    Ok(())
+}
+
 #[cfg(not(windows))]
 fn list_apps() -> Result<(), String> {
     Err("--list-apps requires Windows".into())
+}
+
+#[cfg(not(windows))]
+fn check_capture() -> Result<(), String> {
+    Err("--check-capture requires Windows".into())
 }
 
 /// A real run, with the bundled brain started first when none listens

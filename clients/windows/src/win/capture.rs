@@ -18,7 +18,7 @@ use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
-use windows::Win32::Foundation::{HMODULE, LPARAM, RECT};
+use windows::Win32::Foundation::{E_ACCESSDENIED, HMODULE, LPARAM, RECT};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
@@ -276,6 +276,32 @@ pub struct WinCapture {
     target: Option<TargetBinding>,
 }
 
+/// The same local probe for a real run and --check-capture. No capture item,
+/// graphics device or stream is created here.
+pub(crate) fn check_support() -> Result<(), String> {
+    let mut session = 0u32;
+    // SAFETY: a plain out-parameter call on this process's own id.
+    let session = unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) }
+        .ok()
+        .map(|_| session);
+    let supported = GraphicsCaptureSession::IsSupported().map_err(support_error);
+    match frame::capture_unavailable(session, supported) {
+        Some(why) => Err(why),
+        None => Ok(()),
+    }
+}
+
+fn support_error(e: windows::core::Error) -> String {
+    let mut message = format!("{} ({:#010x})", e.message(), e.code().0);
+    if e.code() == E_ACCESSDENIED {
+        message.push_str(
+            ". Windows denied the support check. A successful --fake run does not test capture access. \
+             Use --check-capture to retry without sharing a frame",
+        );
+    }
+    message
+}
+
 impl WinCapture {
     pub fn new(target: Option<TargetBinding>) -> Result<WinCapture, String> {
         Self::on_display(target, None)
@@ -288,16 +314,7 @@ impl WinCapture {
         if selected.is_some() && target.is_some() {
             return Err("a Private session selects its own monitor".into());
         }
-        let mut session = 0u32;
-        // SAFETY: a plain out-parameter call on this process's own id.
-        let session = unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) }
-            .ok()
-            .map(|_| session);
-        let supported =
-            GraphicsCaptureSession::IsSupported().map_err(|e| format!("{} ({:#010x})", e.message(), e.code().0));
-        if let Some(why) = frame::capture_unavailable(session, supported) {
-            return Err(why);
-        }
+        check_support()?;
         let mut monitors = monitors();
         display::restrict(&mut monitors, selected);
         if monitors.is_empty() {
@@ -483,5 +500,26 @@ impl Capture for WinCapture {
             .collect();
         let img = frame::composite(plan.region, &layers);
         self.encode(img, Some(target))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::E_FAIL;
+
+    #[test]
+    fn only_access_denied_explains_why_fake_can_still_work() {
+        let denied = windows::core::Error::from_hresult(E_ACCESSDENIED);
+        let original = denied.message();
+        let why = frame::capture_unavailable(Some(1), Err(support_error(denied))).unwrap();
+        assert!(why.contains(&original) && why.contains("0x80070005"), "{why}");
+        assert!(
+            why.contains("--fake") && why.contains("--check-capture") && why.contains("signed-in desktop"),
+            "{why}"
+        );
+
+        let other = support_error(windows::core::Error::from_hresult(E_FAIL));
+        assert!(other.contains("0x80004005") && !other.contains("--fake"), "{other}");
     }
 }
