@@ -1,0 +1,48 @@
+name: Swift drag delta probe
+on:
+  push:
+    branches: [codex/mac-drag-planner-2422]
+permissions:
+  contents: read
+jobs:
+  swift:
+    runs-on: macos-26-intel
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 67d375713405aab12cea4bc5eadab121d822af71
+          persist-credentials: false
+      - name: Compare planned and recorded drag totals
+        run: |
+          set -eo pipefail
+          sw_vers
+          swift --version
+          git fetch --no-tags https://github.com/walidboulanouar/freefall.git refs/pull/2422/head
+          test "$(git rev-parse FETCH_HEAD)" = d65110ab826c36293a7027679349d8d39e5b7560
+          git restore --source=d65110ab826c36293a7027679349d8d39e5b7560 --worktree -- app/Sources/FreefallClient/EventPoster.swift
+          test "$(git hash-object app/Sources/FreefallClient/EventPoster.swift)" = a6da460348cbddc3cfa34c0bd742ce96e1cdf934
+          git restore --source=d65110ab826c36293a7027679349d8d39e5b7560 --worktree -- app/Tests/FreefallClientTests/EventPosterTests.swift
+          test "$(git hash-object app/Tests/FreefallClientTests/EventPosterTests.swift)" = 80580591f847d33df079a7914ef9a68e2b3deb6e
+          cat >> app/Tests/FreefallClientTests/EventPosterTests.swift <<'SWIFT'
+
+          extension EventPosterTests {
+              @Test func recordedDragTotals() throws {
+                  let m = Mapping(shotW: 1000, shotH: 1000, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 1000, heightPt: 1000, scale: 1))
+                  for visible in [true, false] {
+                      for dx in [3, 4, 5, 8, 11, -3, -5] {
+                          let (poster, delivered, _) = makePoster(visible: visible)
+                          var held = HeldState()
+                          let plan = try EventPlanner.plan(.drag(x1: 100, y1: 100, x2: 100 + dx, y2: 100), mapping: m, held: &held)
+                          for event in plan { try poster.post(event, to: .system) }
+                          let drags = delivered().map { $0.0 }.filter { $0.type == .leftMouseDragged }
+                          let total = drags.reduce(Int64(0)) { $0 + $1.getIntegerValueField(.mouseEventDeltaX) }
+                          print("DRAG visible=\(visible) requested=\(dx) recorded=\(total) events=\(drags.count)")
+                          #expect(total == Int64(dx))
+                      }
+                  }
+              }
+          }
+          SWIFT
+          app/scripts/test.sh --filter EventPosterTests
