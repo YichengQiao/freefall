@@ -35,6 +35,7 @@ def helper_path(explicit: str | Path | None = None) -> Path:
     if env:
         candidates.append(Path(env))
     root = Path(__file__).resolve().parents[3]
+    candidates.append(root / "app" / "build" / "Freefall.app" / "Contents" / "Helpers" / "freefall-call-helper")
     candidates.append(root / "app" / ".build" / "debug" / "freefall-call-helper")
     candidates.append(root / "app" / ".build" / "release" / "freefall-call-helper")
     candidates.append(Path("/Applications/Freefall.app/Contents/Helpers/freefall-call-helper"))
