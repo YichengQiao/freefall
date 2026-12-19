@@ -1,0 +1,62 @@
+name: Compare the Python timing tests on one Mac
+on:
+  push:
+    branches: [codex/macos-timing-check-2316]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 67d375713405aab12cea4bc5eadab121d822af71
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Validate the single test file and install the project
+        run: |
+          set -eu
+          sw_vers
+          uname -m
+          python -V
+          git fetch --no-tags origin refs/pull/2316/head
+          test "$(git rev-parse FETCH_HEAD)" = "f86dfb16ec7b7a6673d8e87b47135f49e4f31939"
+          test "$(git diff --name-only HEAD FETCH_HEAD)" = "tests/test_gate_backtracking.py"
+          git show FETCH_HEAD:tests/test_gate_backtracking.py > "$RUNNER_TEMP/candidate.py"
+          test "$(git hash-object "$RUNNER_TEMP/candidate.py")" = "c229317e2a84861ca83572493a69308795a0c7d7"
+          python -m pip install --disable-pip-version-check -e ".[dev]"
+      - name: Compare both revisions twice, reversing the order
+        env:
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -eu
+          cat > "$RUNNER_TEMP/report.py" <<'PY'
+          import queue, pytest, time, sys
+          put = queue.Queue.put
+          def record(self, item, *args, **kwargs):
+              if isinstance(item, str) and item.startswith("calibration reference "):
+                  print(item.strip(), flush=True)
+              return put(self, item, *args, **kwargs)
+          queue.Queue.put = record
+          start = time.monotonic()
+          status = pytest.main(["-q", "-s", "-o", "addopts=", "-p", "no:cacheprovider", "--tb=short", "tests/test_gate_backtracking.py"])
+          print("elapsed", round(time.monotonic()-start,2), "status", int(status), flush=True)
+          sys.exit(status)
+          PY
+          result=0
+          for variant in main candidate candidate main; do
+            if [ "$variant" = main ]; then
+              git show HEAD:tests/test_gate_backtracking.py > tests/test_gate_backtracking.py
+            else
+              cp "$RUNNER_TEMP/candidate.py" tests/test_gate_backtracking.py
+            fi
+            echo "Testing $variant $(git hash-object tests/test_gate_backtracking.py)"
+            python "$RUNNER_TEMP/report.py" || result=1
+          done
+          git diff --exit-code
+          exit "$result"
