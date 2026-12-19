@@ -67,6 +67,14 @@ fn disclosure_on(a: &Args, display: Option<u32>) -> String {
 /// Windows backends (Windows only).
 pub fn main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // A local query only. Never start the brain, capture, or install hooks.
+    if args.iter().any(|arg| arg == "--list-apps") {
+        if args.len() != 1 {
+            eprintln!("use --list-apps on its own");
+            return 2;
+        }
+        return runner::exit_code(list_apps());
+    }
     if args.iter().any(|arg| arg == "--list-displays") {
         if args.len() != 1 {
             eprintln!("use --list-displays on its own");
@@ -80,6 +88,7 @@ pub fn main() -> i32 {
             eprintln!("{e}");
             if e.ends_with(runner::USAGE) {
                 eprintln!("       --list-displays or --display N (full screen only)");
+                eprintln!("       freefall-windows --list-apps    list local names for --private");
             }
             return 2;
         }
@@ -109,6 +118,31 @@ fn list_displays() -> Result<(), String> {
 #[cfg(not(windows))]
 fn list_displays() -> Result<(), String> {
     Err("--list-displays requires Windows".into())
+}
+
+#[cfg(windows)]
+fn list_apps() -> Result<(), String> {
+    use std::io::Write;
+
+    win::init()?;
+    let names = winlist::private_app_names(
+        &win::probe::raw_windows(),
+        &win::probe::start_time,
+        &win::probe::image_path,
+    );
+    if names.is_empty() {
+        eprintln!("No apps found for --private. Open or restore an app window and try again.");
+    }
+    let mut out = std::io::stdout().lock();
+    for name in names {
+        writeln!(out, "{name}").map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn list_apps() -> Result<(), String> {
+    Err("--list-apps requires Windows".into())
 }
 
 /// A real run, with the bundled brain started first when none listens
