@@ -36,6 +36,13 @@ title. Leave out personal paths, keys and full logs.
 
 ## Command line
 
+With the v0.3.0 MSI, use `freefall-windows` for tasks and `freefall-brain`
+to start the brain separately. The [installer](#packaging) puts those two
+commands on `PATH`. The Start menu uses the interactive `freefall.cmd` launcher.
+The MSI does not put the Python CLI (`freefall run`) on `PATH`.
+To check both names without starting a task, open a new PowerShell window
+and run `Get-Command freefall-windows.exe, freefall-brain.cmd`.
+
 ```
 freefall-windows [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
                  [--mode dry-run|background|guide] [--private APP] [--seconds N]
