@@ -115,6 +115,11 @@ def test_role_inside_an_ordinal_name_does_not_change_the_control_type(request_ro
     ("target", "name"),
     [
         ('7th button named "Open"', "Open"),
+        ('7th "Open" button', "Open"),
+        ('7th button named Open "Preview"', 'Open "Preview"'),
+        ("seventh button “下载”", "下载"),
+        ("7th 'Link' button", "Link"),
+        ('7th "A Street Named Desire" button', "A Street Named Desire"),
         ("seventh button called Link", "Link"),
         ('7th button labeled "下载"', "下载"),
     ],
@@ -158,7 +163,12 @@ def test_only_fields_count_towards_a_position_before_a_quoted_name():
 
 
 @pytest.mark.parametrize(
-    "target", ['button labeled "7th Avenue 12" on the screen', "button named ‘7th Avenue 12’ please"]
+    "target",
+    [
+        'button labeled "7th Avenue 12" on the screen',
+        'button named "7th Avenue 12" on the second page',
+        "button named ‘7th Avenue 12’ please",
+    ],
 )
 def test_quoted_ordinal_name_ends_at_the_closing_quote(target):
     wanted = dict(role="AXButton", title="7th Avenue 12", x=10, y=40, w=80, h=12)

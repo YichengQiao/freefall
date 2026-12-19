@@ -124,7 +124,21 @@ def _numbered_suffix(name: str) -> str | None:
 
 def _ordinal_name(target: str, candidates: list[dict]) -> tuple[str, str] | None:
     """Separate the requested position and role from a name like '7th Avenue'."""
+    # Quotes delimit the label even without "named". Only the words outside
+    # them can specify a position or role, as in '7th "Link" button'.
+    opening = re.search(r"""(?<!\S)["'“‘]""", target)
     marker = NAME_MARKER.search(target)
+    if opening and (not marker or marker.start() > opening.start() or marker.end() == opening.start()):
+        closing = {'"': '"', "'": "'", "“": "”", "‘": "’"}[opening[0]]
+        end = target.rfind(closing, opening.end())
+        if end >= 0:
+            name = target[opening.end() : end]
+            request = target[: opening.start()]
+            suffix = words(target[end + 1 :])
+            if suffix and suffix[0] in ROLE_WORDS:
+                request += " " + suffix[0]
+            return request, " ".join(name.casefold().split())
+
     request = target[: marker.start()] if marker else ""
     name = " ".join((target[marker.end() :] if marker else target).split())
     # A spoken request may end in punctuation or "please". Prefer a literal
@@ -138,15 +152,11 @@ def _ordinal_name(target: str, candidates: list[dict]) -> tuple[str, str] | None
             name, request = head, tail
         if name.casefold().startswith("the ") and not any(name.casefold() in _control_labels(c) for c in candidates):
             name = name[4:]
-    closing = {'"': '"', "'": "'", "“": "”", "‘": "’"}.get(name[:1])
-    quoted = closing and closing in name[1:]
-    if quoted:
-        name = name[1 : name.rindex(closing)]
     # In "7th button named Open", the position is outside the name.
     if not any(t in ORDINALS for t in words(request) + words(name)):
         return None
     name = " ".join(name.casefold().split())
-    if not marker and not quoted:
+    if not marker:
         # Keep counting for "7th link" and "7th result". Otherwise require
         # the complete visible name, including words outside the ASCII tokenizer.
         terms = set(re.findall(r"\w+", name))
