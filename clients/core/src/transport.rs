@@ -333,6 +333,15 @@ mod tests {
     }
 
     #[test]
+    fn connect_rejects_port_zero_before_spending_the_timeout() {
+        let url = "ws://127.0.0.1:0/v1/session";
+        let error = WsTransport::connect(url, Duration::ZERO)
+            .err()
+            .expect("port zero must fail");
+        assert!(error.contains("port 0") && error.contains("1-65535"), "{error}");
+    }
+
+    #[test]
     fn the_brain_url_needs_a_destination_port() {
         for authority in ["127.0.0.1:0", "[::1]:0", "127.0.0.1:0000"] {
             let error = loopback_addr(&format!("ws://{authority}/v1/session")).unwrap_err();
