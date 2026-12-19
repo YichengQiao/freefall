@@ -222,6 +222,22 @@ def test_inspect_gets_another_turn_then_the_answer_ends_the_run():
     assert rec.seen[-2:] == ['say "It is the field on the left."', "point 40 18"]  # no table: pixels stay
 
 
+def test_refused_card_does_not_discard_a_supported_guide_reply():
+    brain, rec = guide_brain(['answer "Use Search."\nsay "Use Search."\ndone "explained"\n'])
+    brain.cfg.draw = False
+    result = asyncio.run(brain.run("where do I search"))
+    assert result.status == "done" and result.turns == 1
+    assert rec.seen == ['say "Use Search."', 'done "explained"']
+
+
+def test_repeated_refused_cards_do_not_claim_success():
+    brain, rec = guide_brain(['answer "Use Search."\ndone "explained"\n'] * 3)
+    brain.cfg.draw = False
+    result = asyncio.run(brain.run("where do I search"))
+    assert result.status == "max_turns" and result.turns == 3
+    assert rec.seen == []
+
+
 def test_a_turn_of_only_refused_lines_gets_another_turn():
     brain, rec = guide_brain(["click 40 18\npress return\n", 'say "Click the field at the top."\npoint 40 18\n'])
     result = asyncio.run(brain.run("search for Jev"))
