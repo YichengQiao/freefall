@@ -767,6 +767,36 @@ def test_duplex_talking_over_a_running_tool_call_stops_it():
     asyncio.run(run())
 
 
+def test_duplex_late_call_after_stop_does_not_hold_up_new_speech():
+    async def run():
+        agent, _, sock, _, ran = _duplex_agent()
+        agent.tool_act = AsyncMock()
+        late = {"event_type": "function_call", "call_id": "late", "name": "act"}
+        await agent.backend.connect("", TOOLS)
+        events = agent.backend.events()
+        try:
+            await agent._spoken_stop()
+            # Hold the writer across the refusal, new speech and a replay.
+            # The replay must still see the refusal after speech clears Stop.
+            _push(sock, {"events": [late, USER_TALKS, late]})
+            async with asyncio.timeout(3):
+                async with agent.backend._lock:
+                    for _ in range(3):
+                        await agent._on_event(await anext(events))
+                    assert agent.metrics.speech_events and not agent.heard_stop
+                    assert not _results(sock)
+                await asyncio.gather(*agent.tasks)
+            agent.tool_act.assert_not_awaited()
+            assert ran == []
+            assert sock.kinds().count("function_result") == 1
+            assert "said stop" in _results(sock)["late"]["error"]
+            assert not agent.tasks and not agent._tool_tasks
+        finally:
+            await agent.close()
+
+    asyncio.run(run())
+
+
 def test_duplex_spoken_stop_stops_the_work_and_refuses_late_tool_calls():
     async def run():
         agent, s, sock, started, ran = _duplex_agent()

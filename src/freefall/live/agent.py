@@ -477,8 +477,14 @@ class LiveAgent:
                 t = asyncio.create_task(self._reply(ev, answer))
             elif self.heard_stop:
                 self.trace.append({"t": round(s.clock.now(), 3), "refused_after_stop": ev.name})
-                await self._reply(ev, {"ok": False, "error": HEARD_STOP})
-                return
+                # Record the refusal before the next speech event clears Stop.
+                # Only delivery may wait behind the duplex socket writer.
+                refusal = {"ok": False, "error": HEARD_STOP}
+                self._remember_reply(ev, refusal)
+                if not self.duplex:
+                    await self._send_reply(ev, refusal)
+                    return
+                t = asyncio.create_task(self._send_reply(ev, refusal))
             else:
                 t = asyncio.create_task(self._tool(ev))
             self.tasks.add(t)
@@ -621,10 +627,16 @@ class LiveAgent:
         await self._reply(ev, result)
 
     async def _reply(self, ev: LiveEvent, result: dict) -> None:
+        self._remember_reply(ev, result)
+        await self._send_reply(ev, result)
+
+    def _remember_reply(self, ev: LiveEvent, result: dict) -> None:
         if ev.call_id:
             self._answered[ev.call_id] = result
             while len(self._answered) > 64:
                 self._answered.pop(next(iter(self._answered)))
+
+    async def _send_reply(self, ev: LiveEvent, result: dict) -> None:
         # Retry once only if the server repeated this call during the send.
         for attempt in range(2):
             try:
