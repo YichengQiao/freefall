@@ -14,18 +14,18 @@ from freefall.telemetry import read_run
 
 def replay(tmp_path, events, *, ws=None, speak=True):
     session = Session(Config(log_sessions=True, runs_dir=str(tmp_path)), ws=ws)
-    agent = LiveAgent(session, FakeLiveBackend(), None, None, speak=speak)
 
     async def run():
-        for event in [*events, LiveEvent("closed")]:
-            agent.backend.q.put_nowait(event)
-        await agent._events()
-        await agent.close()
+        try:
+            agent = LiveAgent(session, FakeLiveBackend(), None, None, speak=speak)
+            for event in [*events, LiveEvent("closed")]:
+                agent.backend.q.put_nowait(event)
+            await agent._events()
+            await agent.close()
+        finally:
+            await session.close()
 
-    try:
-        asyncio.run(run())
-    finally:
-        session.telemetry.close()
+    asyncio.run(run())
     return read_run(session.telemetry.path)
 
 
@@ -70,14 +70,17 @@ def test_live_audio_is_opt_in_and_log_failure_does_not_block_interrupt():
     async def run():
         for enabled in (False, True):
             session = Session(Config(), ws=AsyncMock())
-            session.cfg.log_sessions = enabled
-            session.telemetry = Mock()
-            session.telemetry.event.side_effect = OSError("disk full")
-            agent = LiveAgent(session, FakeLiveBackend(), None, None, speak=True)
-            await agent._on_event(LiveEvent("audio_out", audio=b"ab"))
-            session.telemetry.event.assert_not_called()
-            await agent._on_event(LiveEvent("interrupted"))
-            assert session.telemetry.event.call_count == int(enabled)
-            assert json.loads(session.ws.send.await_args.args[0])["data"]["interrupted"] is True
+            try:
+                session.cfg.log_sessions = enabled
+                session.telemetry = Mock()
+                session.telemetry.event.side_effect = OSError("disk full")
+                agent = LiveAgent(session, FakeLiveBackend(), None, None, speak=True)
+                await agent._on_event(LiveEvent("audio_out", audio=b"ab"))
+                session.telemetry.event.assert_not_called()
+                await agent._on_event(LiveEvent("interrupted"))
+                assert session.telemetry.event.call_count == int(enabled)
+                assert json.loads(session.ws.send.await_args.args[0])["data"]["interrupted"] is True
+            finally:
+                await session.close()
 
     asyncio.run(run())
