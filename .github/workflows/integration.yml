@@ -1,0 +1,83 @@
+name: Compare Chinese companion labels on macOS filesystems
+on:
+  push:
+    branches: [codex/mac-zh-catalog-2332]
+permissions:
+  contents: read
+jobs:
+  localization:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 67d375713405aab12cea4bc5eadab121d822af71
+          persist-credentials: false
+      - name: Assemble isolated SwiftPM package with the original catalog and tests
+        run: |
+          set -euo pipefail
+          sw_vers
+          swift --version
+          git fetch --depth=1 https://github.com/walidboulanouar/freefall.git refs/pull/2332/head
+          test "$(git rev-parse FETCH_HEAD)" = 93a441a836ccf93f851ccaacd84b2a9cbe5d173a
+          root="$RUNNER_TEMP/probe"
+          mkdir "$root"
+          for file in Sources/FreefallCore/InterfaceLanguage.swift Sources/FreefallCore/Resources/zh-Hans.lproj/Localizable.strings Sources/FreefallClient/UI/BuddyText.swift Tests/FreefallClientTests/BuddyLocalizationTests.swift; do
+            mkdir -p "$root/$(dirname "$file")"
+            git show "FETCH_HEAD:app/$file" > "$root/$file"
+          done
+          git show FETCH_HEAD:app/Sources/FreefallClient/UI/Theme.swift | sed -n '120,145p' > "$root/Sources/FreefallClient/UI/Theme.swift"
+          echo '}' >> "$root/Sources/FreefallClient/UI/Theme.swift"
+          cat > "$root/Package.swift" <<'SWIFT'
+          // swift-tools-version: 5.9
+          import PackageDescription
+          let package = Package(name:"LocaleProbe",defaultLocalization:"en",targets:[
+          .target(name:"FreefallCore",resources:[.process("Resources")]),
+          .target(name:"FreefallClient",dependencies:["FreefallCore"]),
+          .testTarget(name:"FreefallClientTests",dependencies:["FreefallClient","FreefallCore"])])
+          SWIFT
+          cp -R "$root" "$RUNNER_TEMP/default"
+      - name: Test default macOS volume
+        run: |
+          set -eo pipefail
+          cd "$RUNNER_TEMP/default"
+          swift test 2>&1 | tee "$RUNNER_TEMP/default.log"
+          find .build -name Localizable.strings
+          grep -F '3 tests passed' "$RUNNER_TEMP/default.log"
+      - name: Compare original and fallback on case-sensitive APFS
+        if: "!cancelled()"
+        run: |
+          set -euo pipefail
+          vol="$RUNNER_TEMP/casevol"
+          mkdir "$vol"
+          hdiutil create -size 1g -fs APFSX -volname TestLabels "$RUNNER_TEMP/labels.dmg"
+          hdiutil attach "$RUNNER_TEMP/labels.dmg" -nobrowse -mountpoint "$vol"
+          trap 'cd "$RUNNER_TEMP"; hdiutil detach "$vol"' EXIT
+          touch "$vol/CaseCheck"
+          test ! -e "$vol/casecheck"
+          for mode in original fallback; do
+            cp -R "$RUNNER_TEMP/probe" "$vol/$mode"
+            cd "$vol/$mode"
+            if [[ "$mode" == fallback ]]; then
+              python3 - <<'PY'
+          from pathlib import Path
+          f=Path("Sources/FreefallCore/InterfaceLanguage.swift")
+          old='Bundle.module.path(forResource: "zh-Hans", ofType: "lproj")'
+          s=f.read_text()
+          assert s.count(old)==1
+          f.write_text(s.replace(old,'('+old+' ?? '+old.replace('zh-Hans','zh-hans')+')'))
+          PY
+            fi
+            echo "Testing $mode"
+            status=0
+            swift test > "$RUNNER_TEMP/$mode.log" 2>&1 || status=$?
+            find .build -name Localizable.strings
+            grep -E 'Test run with|error:|Listening' "$RUNNER_TEMP/$mode.log" | tail -10
+            if [[ "$mode" == fallback ]]; then
+              test "$status" = 0
+              grep -F '3 tests passed' "$RUNNER_TEMP/$mode.log"
+            else
+              grep -F 'Test run with 3 tests' "$RUNNER_TEMP/$mode.log"
+            fi
+          done
