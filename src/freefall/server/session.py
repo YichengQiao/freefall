@@ -1141,17 +1141,33 @@ class Session:
             if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
                 b.recording = Recording(t.title, self.target_app)
 
-            async def run_plan():
-                try:
-                    return await self.plan(b, t, routine)
-                finally:
-                    self._restore_mode(previous)
-
-            self.job = asyncio.create_task(run_plan())
+            self.job = self._mode_job(previous, lambda: self.plan(b, t, routine))
         except Exception:
             self.mode = previous
             raise
         return self.describe(t)
+
+    def _mode_job(self, previous: str, operation):
+        """Restore the app mode even if Stop cancels the job before its first step."""
+        entered = False
+
+        async def run():
+            nonlocal entered
+            entered = True
+            try:
+                return await operation()
+            finally:
+                self._restore_mode(previous)
+
+        # Cancellation before the first step skips the coroutine's finally.
+        # Stop waits for this job before accepting the next request.
+        def cancelled_before_start(job):
+            if not entered and job.cancelled() and self.job is job:
+                self._restore_mode(previous)
+
+        job = asyncio.create_task(run())
+        job.add_done_callback(cancelled_before_start)
+        return job
 
     def _restore_mode(self, previous: str) -> None:
         """Restore the app's mode after a task that ran in a per-task mode."""
@@ -1351,13 +1367,7 @@ class Session:
             self.asked.discard(t.id)
             self.current = t.id
 
-            async def run_instant_job():
-                try:
-                    return await self.run_instant(t, intent, decider)
-                finally:
-                    self._restore_mode(previous)
-
-            self.job = asyncio.create_task(run_instant_job())
+            self.job = self._mode_job(previous, lambda: self.run_instant(t, intent, decider))
         except Exception:
             self.mode = previous
             raise
