@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 from io import BytesIO
+from itertools import permutations
 from unittest.mock import AsyncMock
 
 import pytest
@@ -303,6 +304,25 @@ def test_a_drained_stream_reattaches_to_the_same_interaction():
         assert [e.kind for e in evs] == ["tool_call", "closed"]
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("terminal", ["interaction.completed", "interaction.cancelled"])
+def test_usage_matches_each_counter_high_water_mark_after_every_event(terminal):
+    snapshots = [(100, 10), (None, 17), (80, 13), (125, None), (100, 10)]
+    for order in set(permutations(snapshots)):
+        b, _ = backend(FakeSocket())
+        inputs = outputs = 0
+        for i, (inp, out) in enumerate(order, 1):
+            kind = terminal if i == len(order) else "interaction.status_update"
+            counters = {"input_tokens": inp, "output_tokens": out}
+            usage = {k: v for k, v in counters.items() if v is not None}
+            for event in b._map({"event_type": kind, "usage": usage}, {}):
+                if event.kind == "usage":
+                    inputs += event.usage.in_text
+                    outputs += event.usage.out_text
+            prefix = order[:i]
+            assert inputs == max(x or 0 for x, _ in prefix), prefix
+            assert outputs == max(y or 0 for _, y in prefix), prefix
 
 
 def test_cumulative_usage_becomes_deltas():
