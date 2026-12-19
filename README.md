@@ -472,6 +472,8 @@ point X Y ["label"] | point #N ["label"]                     (Guide mode: show, 
 circle X Y R        arrow X1 Y1 X2 Y2   highlight X Y W H    clear   (ink on the overlay)
 ```
 
+Write function keys as one token. `press ctrl + F4` is valid. Freefall rejects `press ctrl+f 4` to avoid turning a stray number into a different shortcut.
+
 **Instant commands.** These requests skip the model: the brain matches them first and sends the lines above through the same safety gate and mode.
 
 | Say or type | Runs |
