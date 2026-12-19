@@ -1,0 +1,49 @@
+name: Check queued Drive submit across disclosure
+on:
+  push:
+    branches: [codex/mac-focus-consent-1125]
+permissions:
+  contents: read
+jobs:
+  swift:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 67d375713405aab12cea4bc5eadab121d822af71
+          persist-credentials: false
+      - name: Verify the two reviewed files and run offline focus checks
+        run: |
+          set -eo pipefail
+          sw_vers
+          swift --version
+          git fetch --depth=1 https://github.com/walidboulanouar/freefall.git refs/pull/1832/head
+          test "$(git rev-parse FETCH_HEAD)" = 2c2feb896f8301e638ffe95f56ccba29d5aaa057
+          git show FETCH_HEAD:app/Sources/FreefallApp/AppState.swift > app/Sources/FreefallApp/AppState.swift
+          test "$(git hash-object app/Sources/FreefallApp/AppState.swift)" = d1bce4021f187b637bbaa241437143815633a039
+          git show FETCH_HEAD:app/Tests/FreefallAppTests/AskFocusTests.swift > app/Tests/FreefallAppTests/AskFocusTests.swift
+          test "$(git hash-object app/Tests/FreefallAppTests/AskFocusTests.swift)" = 3c22f442eb915fe646f7e1b2da3e193905bce24e
+          cat >> app/Tests/FreefallAppTests/AskFocusTests.swift <<'SWIFT'
+
+          @MainActor @Test func queuedDriveAcrossDisclosureProbe() {
+              let (state, yields) = makeAskState(disclosureAccepted: false, connected: false)
+              state.showDisclosure = {}
+              state.ask("open Help menu")
+              #expect(state.needsDisclosure && yields() == 0)
+              #expect(state.pendingText.map(\.text) == ["open Help menu"])
+              state.acceptDisclosure()
+              #expect(state.disclosureAccepted && state.status == .connecting)
+              let session = ClientSession(config: SessionConfig())
+              state.session = session
+              state.wire(session)
+              session.events.connected(SessionCreated(session: "offline"))
+              #expect(state.status == .connected && state.pendingText.isEmpty)
+              #expect(state.effectiveMode == .drive)
+              print("Drive queue drained, focus yields:", yields())
+              #expect(yields() == 1)
+          }
+          SWIFT
+          sed -i '' 's/^import FreefallCore$/@testable import FreefallCore/' app/Tests/FreefallAppTests/AskFocusTests.swift
+          app/scripts/test.sh --filter 'driveSubmit|driveReplayDoesNot|nonDriveModes|emptyAndWhitespaceSubmit|readinessBlockedSubmit|disclosureBlockedSubmit|queuedDriveAcrossDisclosureProbe'
