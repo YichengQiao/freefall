@@ -1,11 +1,13 @@
 """A stream can have valid events and still give the planner no text (#832)."""
 
 import asyncio
+import json
 
 import httpx
 import pytest
 
 from freefall.providers import _http
+from freefall.providers.anthropic import AnthropicProvider
 from freefall.providers.openai_compatible import OpenAICompatibleProvider
 from test_brain import make
 
@@ -17,9 +19,9 @@ EMPTY_AT_LIMIT = 'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n'
 END = "data: [DONE]\n\n"
 
 
-def plan(monkeypatch, body, *, stop=False):
+def plan(monkeypatch, body, *, stop=False, provider=None):
     brain, _, backend, _ = make("", verify_done=False)
-    brain.provider = OpenAICompatibleProvider("test", None, "https://example.invalid")
+    brain.provider = provider or OpenAICompatibleProvider("test", None, "https://example.invalid")
     requests = []
 
     def reply(request):
@@ -56,3 +58,42 @@ def test_stopping_before_the_first_token_is_not_a_model_failure(monkeypatch):
     result = plan(monkeypatch, END, stop=True)
     assert result.status == "stopped" and result.summary == "user stop"
     assert not result.failed_model
+
+
+def anthropic_reply(reason):
+    frames = [
+        {"type": "message_start", "message": {"usage": {"input_tokens": 12}}},
+        {"type": "message_delta", "delta": {"stop_reason": reason, "stop_sequence": "private text"}},
+        {"type": "message_stop"},
+    ]
+    return "".join(f"data: {json.dumps(frame)}\n\n" for frame in frames)
+
+
+@pytest.mark.parametrize(
+    "reason",
+    ["end_turn", "max_tokens", "stop_sequence", "tool_use", "pause_turn", "refusal", "model_context_window_exceeded"],
+)
+def test_empty_anthropic_plan_reports_the_stop_reason_without_retrying(monkeypatch, reason):
+    provider = AnthropicProvider("test", "fake", "https://example.invalid")
+    result = plan(monkeypatch, anthropic_reply(reason), provider=provider)
+    assert result.status == "error" and result.failed_model == "anthropic:test"
+    assert result.commands == 0
+    assert result.error == f"the planner returned no text: Anthropic stop_reason={reason}"
+
+
+@pytest.mark.parametrize("reason", [None, "private text", ["end_turn"]])
+def test_anthropic_does_not_repeat_an_old_or_unknown_reason(monkeypatch, reason):
+    provider = AnthropicProvider("test", "fake", "https://example.invalid")
+    plan(monkeypatch, anthropic_reply("max_tokens"), provider=provider)
+    result = plan(monkeypatch, anthropic_reply(reason), provider=provider)
+    assert result.error == "the planner returned no text"
+
+
+def test_anthropic_stop_reason_does_not_replace_text_or_a_user_stop(monkeypatch):
+    provider = AnthropicProvider("test", "fake", "https://example.invalid")
+    delta = {"type": "content_block_delta", "delta": {"type": "text_delta", "text": 'done "ready"'}}
+    body = anthropic_reply("end_turn").replace("\n\n", f"\n\ndata: {json.dumps(delta)}\n\n", 1)
+    result = plan(monkeypatch, body, provider=provider)
+    assert result.status == "done" and result.summary == "ready"
+    result = plan(monkeypatch, anthropic_reply("end_turn"), provider=provider, stop=True)
+    assert result.status == "stopped" and not result.failed_model
