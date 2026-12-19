@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from contextlib import closing
 
 import httpx
 import pytest
@@ -35,7 +36,8 @@ def plan(monkeypatch, body, *, stop=False, provider=None):
             monkeypatch.setattr(_http, "client", lambda base_url: client)
             return await brain.run("read the label")
 
-    result = asyncio.run(run())
+    with closing(brain.tasks):
+        result = asyncio.run(run())
     assert len(requests) == 1
     assert not backend.posted
     return result
