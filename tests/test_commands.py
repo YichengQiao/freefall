@@ -97,6 +97,10 @@ def test_curly_quotes_inside_typed_text_are_kept():
     assert cmd('type "It’s „gut“"').args["text"] == "It’s „gut“"
     assert cmd('type "a „ b"').args["text"] == "a „ b"
     assert cmd('type "l’été"').args["text"] == "l’été"
+    # A complete curly pair inside a straight-quoted argument stays intact: a
+    # straight delimiter closes only on itself (YichengQiao on #2444).
+    assert cmd('type "她说“你好”"').args["text"] == "她说“你好”"
+    assert cmd('type „gut“').args["text"] == "gut"
 
 
 def test_curly_quotes_still_work_as_delimiters():

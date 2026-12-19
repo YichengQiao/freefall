@@ -261,33 +261,40 @@ fn unterminated_quote(text: &str) -> bool {
     true
 }
 
+/// Which characters may close an argument, given the one that opened it. A
+/// straight delimiter closes only on itself, so `type "她说“你好”"` keeps the pair
+/// inside; a curly opener closes on its own closing form or the straight one.
+fn closers(opener: char) -> &'static [char] {
+    match opener {
+        '"' => &['"'],
+        '\'' => &['\''],
+        '“' => &['”', '"'],
+        '„' => &['“', '"'],
+        '‘' => &['’', '\''],
+        _ => &['’', '\''],
+    }
+}
+
 /// Straighten smart quotes used as delimiters, leaving the text between them as
-/// typed. Mirrors `_straighten_delimiters` in src/freefall/commands.py (#1768):
-/// inside a quoted argument, „ and “ are content, and only the straight
-/// delimiter or its closing form ends it.
+/// typed. Mirrors `_straighten_delimiters` in src/freefall/commands.py (#1768).
 fn straighten_delimiters(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
-    let mut quote: Option<char> = None;
+    let mut opener: Option<char> = None;
     let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
-        let straight = match c {
-            '“' | '”' | '„' => Some('"'),
-            '‘' | '’' => Some('\''),
-            _ => None,
-        };
-        match quote {
+        match opener {
             None => {
-                if let Some(q) = straight {
-                    quote = Some(q);
-                    out.push(q);
+                if let Some(straight) = straight_of(c) {
+                    opener = Some(c);
+                    out.push(straight);
+                } else if c == '"' || c == '\'' {
+                    opener = Some(c);
+                    out.push(c);
                 } else {
-                    if c == '"' || c == '\'' {
-                        quote = Some(c);
-                    }
                     out.push(c);
                 }
             }
-            Some(q) => {
+            Some(o) => {
                 if c == '\\' {
                     out.push(c);
                     if let Some(n) = chars.next() {
@@ -295,10 +302,9 @@ fn straighten_delimiters(line: &str) -> String {
                     }
                     continue;
                 }
-                let closes = if q == '"' { c == '"' || c == '”' } else { c == '\'' || c == '’' };
-                if closes {
-                    quote = None;
-                    out.push(q);
+                if closers(o).contains(&c) {
+                    out.push(straight_of(o).unwrap_or(o));
+                    opener = None;
                 } else {
                     out.push(c);
                 }
@@ -306,6 +312,14 @@ fn straighten_delimiters(line: &str) -> String {
         }
     }
     out
+}
+
+fn straight_of(c: char) -> Option<char> {
+    match c {
+        '“' | '”' | '„' => Some('"'),
+        '‘' | '’' => Some('\''),
+        _ => None,
+    }
 }
 
 fn clean(line: &str) -> String {

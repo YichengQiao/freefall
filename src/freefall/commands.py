@@ -225,7 +225,14 @@ _SMART_CHARS = {"“": '"', "”": '"', "„": '"', "‘": "'", "’": "'"}
 _SMART = str.maketrans(_SMART_CHARS)
 # Which characters end a quoted argument. Inside one, „ and “ are content: only
 # the straight delimiter or its closing form ends it (#1768).
-_CLOSERS = {'"': {'"', "”"}, "'": {"'", "’"}}
+_OPENERS = {
+    '"': {'"'},
+    "'": {"'"},
+    "“": {"”", '"'},
+    "„": {"“", '"'},
+    "‘": {"’", "'"},
+    "’": {"’", "'"},
+}
 
 
 def _unquote(text: str) -> str:
@@ -267,32 +274,33 @@ def _straighten_delimiters(line: str) -> str:
     text between them exactly as typed (#1768).
 
     A blanket translate changed `type "It’s „gut“"` into `It's "gut"`: every
-    curly quote became a straight one, including the ones that were content. A
-    curly quote opens or closes an argument only when it is not already inside
-    one; inside, it is a character like any other.
+    curly quote became a straight one, including the ones that were content.
+
+    Which characters may close an argument depends on which one opened it. A
+    straight delimiter closes only on itself, so `type "她说“你好”"` keeps the
+    pair inside; a curly opener closes on its own closing form („ on “, “ on ”,
+    ‘ on ’) or on the straight delimiter.
     """
     out: list[str] = []
-    quote: str | None = None
+    opener: str | None = None
     i = 0
     while i < len(line):
         ch = line[i]
-        straight = _SMART_CHARS.get(ch)
-        if quote is None:
-            if straight is not None:
-                quote = straight
-                out.append(straight)
+        if opener is None:
+            straight = _SMART_CHARS.get(ch)
+            if ch in _OPENERS:
+                opener = ch
+                out.append(straight or ch)
             else:
-                if ch in "\"'":
-                    quote = ch
                 out.append(ch)
         elif ch == "\\" and i + 1 < len(line):
             out.append(ch)
             out.append(line[i + 1])
             i += 2
             continue
-        elif ch in _CLOSERS[quote]:
-            quote = None
-            out.append(straight or ch)
+        elif ch in _OPENERS[opener]:
+            out.append(_SMART_CHARS.get(opener, opener))
+            opener = None
         else:
             out.append(ch)
         i += 1
