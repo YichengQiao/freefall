@@ -1,0 +1,74 @@
+name: Check doctor readiness on macOS
+on:
+  push:
+    branches: [codex/mac-doctor-readiness-1325]
+permissions:
+  contents: read
+jobs:
+  readiness:
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 67d375713405aab12cea4bc5eadab121d822af71
+          persist-credentials: false
+      - name: Compare doctor check on main and the reviewed readiness file
+        run: |
+          set -eo pipefail
+          sw_vers
+          python3 -V
+          export PYTHONPATH="$PWD/src"
+          export PYTHONDONTWRITEBYTECODE=1
+          cat > "$RUNNER_TEMP/probe.py" <<'PY'
+          import json, os, subprocess, sys, tempfile
+          from pathlib import Path
+          from freefall import app_status as app
+
+          def check(home, mode):
+              path = app.status_path(home)
+              if mode == 'pipe':
+                  print('entering check', flush=True)
+                  lines, fixes, present = app.check(home)
+                  assert present and 'no check recorded' in lines[0] and 'Open Freefall.app once' in fixes[0]
+              else:
+                  lines, fixes, present = app.check(home)
+                  assert present and any('Accessibility is off' in f for f in fixes)
+              print(mode, 'ok', flush=True)
+
+          if len(sys.argv) == 3:
+              check(Path(sys.argv[1]), sys.argv[2])
+          else:
+              with tempfile.TemporaryDirectory() as tmp:
+                  home = Path(tmp)
+                  (home/'Applications/Freefall.app').mkdir(parents=True)
+                  path = app.status_path(home)
+                  path.parent.mkdir(parents=True)
+                  fifo = path.with_name('source.fifo')
+                  os.mkfifo(fifo)
+                  for link in (False, True):
+                      if link:
+                          path.symlink_to(fifo)
+                      else:
+                          os.mkfifo(path)
+                      label = 'symlink to FIFO' if link else 'direct FIFO'
+                      try:
+                          result = subprocess.run([sys.executable, __file__, tmp, 'pipe'], timeout=3, capture_output=True, check=True)
+                      except subprocess.TimeoutExpired as e:
+                          assert b'entering check' in (e.stdout or b'') and sys.argv[1] == 'main'
+                          print(label, 'timed out after 3s on main')
+                      else:
+                          assert sys.argv[1] == 'patched' and b'pipe ok' in result.stdout
+                          print(label, 'returned the no-record guidance')
+                      path.unlink()
+                  record = dict(version=1, checked_at='2026-12-18T07:00:00Z', screen_recording=True, accessibility=False, microphone='allowed')
+                  path.write_text(json.dumps(record), encoding='utf-8')
+                  check(home, 'regular file')
+          PY
+          python3 "$RUNNER_TEMP/probe.py" main
+          git fetch --depth=1 https://github.com/walidboulanouar/freefall.git refs/pull/2338/head
+          test "$(git rev-parse FETCH_HEAD)" = 25a6b9b7e66cf78a4410e4d589387b3b98294874
+          git show FETCH_HEAD:src/freefall/app_status.py > src/freefall/app_status.py
+          test "$(git hash-object src/freefall/app_status.py)" = f6abb0db60a6459cd859c82c33b075897937480e
+          python3 "$RUNNER_TEMP/probe.py" patched
