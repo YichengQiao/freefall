@@ -1,33 +1,59 @@
-name: macOS Python coverage and everyday requests
+name: macOS display, task ID and parser checks
 on:
   push:
-    branches: [codex/macos-bench-2085]
+    branches: [codex/mac-display-and-protocol-88]
 permissions:
   contents: read
 jobs:
   python-macos:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 18
     env:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: YichengQiao/freefall
-          ref: ab4318ec954e5c758a1052cd24d7e90406eebf43
+          ref: 29902b7816817a2d25a6e41bfa0957fb2a400243
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
-      - name: Run the repository Python gate
+      - name: Prepare the offline tests
         run: |
           set -eu
           sw_vers
           uname -m
           python -V
-          test "$(git rev-parse HEAD)" = "ab4318ec954e5c758a1052cd24d7e90406eebf43"
-          make ci-python
-      - name: Report the benchmark scores separately
-        if: "!cancelled()"
+          make venv
+          git fetch --no-tags --depth=1 origin a78252b238e2e56c7cdbea67081a7aff996e1f1b 084b2974d36b165401e96eef438a1469be16f1c3 025bea8dac6a82e34d5c8f53000fb50797af3330
+      - name: Doctor display positions
         run: |
-          .venv/bin/python -m pytest -q -s tests/bench/everyday_requests
+          set -eu
+          .venv/bin/python -m pytest -o addopts= -q -rs tests/test_doctor*.py tests/test_firstrun.py
+          .venv/bin/python - <<'PY'
+          from freefall.capture import displays
+          screens = displays.list_displays()
+          print("Quartz display count", len(screens))
+          for index, screen in enumerate(screens, 1):
+              assert displays.pick_display(index) == screen
+          PY
+      - name: MCP task status
+        if: success() || failure()
+        run: |
+          set -eu
+          git checkout --detach a78252b238e2e56c7cdbea67081a7aff996e1f1b
+          .venv/bin/python -m pytest -o addopts= -q -rs tests/test_mcp_tool_errors.py tests/test_mcp_task_outcome.py tests/test_task_updates.py tests/test_task_ids_across_sessions.py tests/test_protocol_spec.py tests/test_server.py
+      - name: Command parser
+        if: success() || failure()
+        run: |
+          set -eu
+          git checkout --detach 084b2974d36b165401e96eef438a1469be16f1c3
+          .venv/bin/python -m pytest -o addopts= -q -rs tests/test_commands.py tests/test_lines_parity_fixture.py tests/test_elements.py
+      - name: Protocol envelopes
+        if: success() || failure()
+        run: |
+          set -eu
+          git checkout --detach 025bea8dac6a82e34d5c8f53000fb50797af3330
+          .venv/bin/python -m pytest -o addopts= -q -rs tests/test_protocol_spec.py
+          cargo test --manifest-path clients/Cargo.toml --locked -p freefall-protocol -p freefall-client-core
