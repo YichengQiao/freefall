@@ -1,0 +1,67 @@
+name: Compare Chinese companion labels on macOS filesystems
+on:
+  push:
+    branches: [codex/mac-zh-catalog-2332-v3]
+permissions:
+  contents: read
+jobs:
+  localization:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 67d375713405aab12cea4bc5eadab121d822af71
+          persist-credentials: false
+      - name: Assemble isolated SwiftPM package with the original catalog and tests
+        run: |
+          set -euo pipefail
+          sw_vers
+          swift --version
+          git fetch --depth=1 https://github.com/walidboulanouar/freefall.git refs/pull/2332/head
+          test "$(git rev-parse FETCH_HEAD)" = 40631e990d4c0dfc9781833acaa0221c38f7c1cb
+          root="$RUNNER_TEMP/probe"
+          mkdir "$root"
+          for file in Sources/FreefallCore/InterfaceLanguage.swift Sources/FreefallCore/Resources/zh-Hans.lproj/Localizable.strings Sources/FreefallClient/UI/BuddyText.swift Tests/FreefallClientTests/BuddyLocalizationTests.swift Tests/FreefallCoreTests/InterfaceLanguageTests.swift; do
+            mkdir -p "$root/$(dirname "$file")"
+            git show "FETCH_HEAD:app/$file" > "$root/$file"
+          done
+          git show FETCH_HEAD:app/Sources/FreefallClient/UI/Theme.swift | sed -n '120,145p' > "$root/Sources/FreefallClient/UI/Theme.swift"
+          echo '}' >> "$root/Sources/FreefallClient/UI/Theme.swift"
+          cat > "$root/Package.swift" <<'SWIFT'
+          // swift-tools-version: 5.9
+          import PackageDescription
+          let package = Package(name:"LocaleProbe",defaultLocalization:"en",targets:[
+          .target(name:"FreefallCore",resources:[.process("Resources")]),
+          .target(name:"FreefallClient",dependencies:["FreefallCore"]),
+          .testTarget(name:"FreefallCoreTests",dependencies:["FreefallCore"]),
+          .testTarget(name:"FreefallClientTests",dependencies:["FreefallClient","FreefallCore"])])
+          SWIFT
+
+      - name: Test revised localization catalog and both suites on macOS
+        run: |
+          set -euo pipefail
+          touch "$RUNNER_TEMP/CheckCase"
+          if [[ -e "$RUNNER_TEMP/checkcase" ]]; then echo "Default is case insensitive"; else echo "Default is case sensitive"; fi
+          cat > "$RUNNER_TEMP/compare.sh" <<'SCRIPT'
+          set -euo pipefail
+          cp -R "$RUNNER_TEMP/probe" "$1/current"
+          cd "$1/current"
+          swift test 2>&1 | tee "$1/current.log"
+          find .build -name Localizable.strings
+          grep -F '9 tests passed' "$1/current.log"
+          SCRIPT
+          bash "$RUNNER_TEMP/compare.sh" "$RUNNER_TEMP"
+      - name: Repeat on case-sensitive volume
+        if: "!cancelled()"
+        run: |
+          set -euo pipefail
+          vol="$RUNNER_TEMP/casevol"
+          mkdir "$vol"
+          hdiutil create -size 1g -fs 'Case-sensitive APFS' -volname TestLabels "$RUNNER_TEMP/labels.dmg" || hdiutil create -size 1g -fs 'Case-sensitive HFS+' -volname TestLabels "$RUNNER_TEMP/labels2.dmg"
+          hdiutil attach "$RUNNER_TEMP"/labels*.dmg -nobrowse -mountpoint "$vol"
+          trap 'cd "$RUNNER_TEMP"; hdiutil detach "$vol"' EXIT
+          touch "$vol/CaseCheck"
+          test ! -e "$vol/casecheck"
+          bash "$RUNNER_TEMP/compare.sh" "$vol"
