@@ -113,8 +113,10 @@ class WebKitCallTransport:
         if self._proc is not None:
             return
         path = helper_path(self._explicit)
+        # A .py helper (the test fake on Windows) runs through the interpreter.
+        argv = [sys.executable, str(path)] if path.suffix == ".py" else [str(path)]
         self._proc = await asyncio.create_subprocess_exec(
-            str(path),
+            *argv,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,

@@ -324,6 +324,10 @@ def test_delegation_runs_the_planner_and_the_note_comes_back():
         def describe(self, task):
             return {"state": "done", "notes": ["Safari is open"]}
 
+        def task_outcome(self, task_id, state):
+            # #2421: the watcher asks this before it writes the end note.
+            return "completed" if state == "done" else None
+
         async def emit(self, *args, **kwargs):
             return None
 

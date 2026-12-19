@@ -32,7 +32,10 @@ for line in sys.stdin:
 
 
 def _fake_helper(tmp_path) -> str:
-    path = tmp_path / "freefall-call-helper"
+    # Windows ignores the shebang line and cannot launch the extensionless
+    # file (WinError 193), so the fake helper is a .py file there and the
+    # transport starts it through the interpreter (see webkit._start).
+    path = tmp_path / ("freefall-call-helper.py" if sys.platform == "win32" else "freefall-call-helper")
     path.write_text(FAKE_HELPER)
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
     return str(path)
