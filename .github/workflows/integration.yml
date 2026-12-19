@@ -1,0 +1,72 @@
+name: Quartz Unicode round trip without posting input
+on:
+  push:
+    branches: [codex/quartz-unicode-1262]
+permissions:
+  contents: read
+jobs:
+  quartz:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 67d375713405aab12cea4bc5eadab121d822af71
+          persist-credentials: false
+          path: base
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: YichengQiao/freefall
+          ref: 4ec6384f1ee5d7aca513310845ffc1e54b2e6c0c
+          persist-credentials: false
+          path: candidate
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Read back synthetic keyboard events in memory
+        run: |
+          set -eu
+          sw_vers
+          uname -m
+          python -V
+          python -m pip install --only-binary=:all: pyobjc-core==13.1 pyobjc-framework-Cocoa==13.1 pyobjc-framework-Quartz==13.1
+          cat > "$RUNNER_TEMP/probe.py" <<'PY'
+          from freefall.act.events import plan_events, HeldState
+          from freefall.act.quartz import QuartzBackend
+          from freefall.commands import Command
+          from AppKit import NSEvent
+          import Quartz as Q
+          import sys
+          class Recording(QuartzBackend):
+              def _post(self, event, flags):
+                  wrapped = NSEvent.eventWithCGEvent_(event)
+                  assert wrapped is not None
+                  self.results.append((Q.CGEventGetType(event),str(wrapped.characters())))
+          backend=Recording()
+          def units(s):
+              return len(s.encode("utf-16-le"))//2
+          cases=["中"*19+"\r\n"+"文"*17+"😀","😀"*20,"a"+"\u0301"*40]
+          cases += ["x"*n+v+"y"*21 for n in range(41) for v in ("\r\n","😀","🇨🇳","e\u0301","👩‍💻")]
+          bad=split=checked=0
+          for i,text in enumerate(cases):
+              events=plan_events(Command("type",{"text":text},""),None,HeldState())
+              chunks=[e.text for e in events]
+              assert "".join(chunks)==text
+              if i<3: print("case",i,list(map(units,chunks)))
+              bad+=any(units(s)>20 for s in chunks)
+              split+=any(a.endswith("\r") and b.startswith("\n") for a,b in zip(chunks,chunks[1:]))
+              if sys.argv[1]=="main": continue
+              for e in events:
+                  assert e.kind=="unicode" and 0<units(e.text)<=20
+                  backend.results=[]
+                  backend.post(e)
+                  expected=[(k,e.text) for k in (Q.kCGEventKeyDown,Q.kCGEventKeyUp)]
+                  assert backend.results==expected,(i,backend.results,expected)
+                  checked+=2
+          print("cases",len(cases),"oversize",bad,"split CRLF",split,"native events read",checked,"posted",0)
+          if sys.argv[1]=="main": assert bad and split
+          else: assert not bad and not split and checked>0
+          PY
+          PYTHONPATH="$PWD/base/src" python "$RUNNER_TEMP/probe.py" main
+          PYTHONPATH="$PWD/candidate/src" python "$RUNNER_TEMP/probe.py" fixed
