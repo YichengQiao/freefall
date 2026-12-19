@@ -43,6 +43,7 @@ function post(obj) {
   window.webkit.messageHandlers.call.postMessage(obj);
 }
 async function __ffOffer(silent) {
+  try {
   if (!window.__ffPC) {
     const pc = new RTCPeerConnection();
     window.__ffPC = pc;
@@ -92,6 +93,10 @@ async function __ffOffer(silent) {
   });
   post({type: 'offer', sdp: pc.localDescription.sdp});
   return 'ok';
+  } catch (e) {
+    post({type: 'error', message: 'offer: ' + e});
+    return 'error';
+  }
 }
 function __ffAnswer(sdp) {
   window.__ffPC.setRemoteDescription({type: 'answer', sdp: sdp})
@@ -189,17 +194,18 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKUIDelegate {
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
+app.activate()
 
 let bridge = Bridge()
 let config = WKWebViewConfiguration()
 let content = WKUserContentController()
 content.add(bridge, name: "call")
 config.userContentController = content
-let webView = WKWebView(frame: NSRect(x: -1000, y: -1000, width: 1, height: 1),
+let webView = WKWebView(frame: NSRect(x: 20, y: 20, width: 1, height: 1),
                         configuration: config)
 bridge.webView = webView
 webView.uiDelegate = bridge
-let window = NSWindow(contentRect: NSRect(x: -1000, y: -1000, width: 1, height: 1),
+let window = NSWindow(contentRect: NSRect(x: 20, y: 20, width: 1, height: 1),
                       styleMask: [.borderless], backing: .buffered, defer: false)
 window.contentView = webView
 window.orderFrontRegardless()

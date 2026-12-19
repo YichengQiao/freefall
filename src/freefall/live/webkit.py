@@ -133,10 +133,10 @@ class WebKitCallTransport:
         self._pending_offer = fut
         await self._send({"cmd": "offer", "silent": silent})
         try:
-            async with asyncio.timeout(20):
+            async with asyncio.timeout(60):
                 return await fut
         except TimeoutError as exc:
-            raise ProviderError("the call helper sent no SDP offer in 20 s") from exc
+            raise ProviderError("the call helper sent no SDP offer in 60 s") from exc
         finally:
             if self._pending_offer is fut:
                 self._pending_offer = None
