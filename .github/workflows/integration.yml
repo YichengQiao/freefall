@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: YichengQiao/freefall
-          ref: c1bb6b12237681597168de5a2717d7b7c37f5a88
+          ref: ab4318ec954e5c758a1052cd24d7e90406eebf43
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
@@ -25,7 +25,7 @@ jobs:
           sw_vers
           uname -m
           python -V
-          test "$(git rev-parse HEAD)" = "c1bb6b12237681597168de5a2717d7b7c37f5a88"
+          test "$(git rev-parse HEAD)" = "ab4318ec954e5c758a1052cd24d7e90406eebf43"
           make ci-python
       - name: Report the benchmark scores separately
         if: "!cancelled()"
