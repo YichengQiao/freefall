@@ -1,0 +1,34 @@
+name: Background element recovery on macOS
+on:
+  push:
+    branches: [codex/macos-recovery-2400]
+permissions:
+  contents: read
+jobs:
+  macos-recovery:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: YichengQiao/freefall
+          ref: be820b3ca3f99f326c40b961bcc929a6972347e8
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Confirm the source and build the project environment
+        run: |
+          set -eu
+          sw_vers
+          uname -m
+          python -V
+          test "$(git rev-parse HEAD)" = "be820b3ca3f99f326c40b961bcc929a6972347e8"
+          make venv
+      - name: Element and session regression tests
+        run: .venv/bin/python -m pytest -o addopts= -q tests/test_elements.py tests/test_background_recovery.py tests/test_server.py tests/test_inspect_never_aborts.py tests/test_routines.py
+      - name: Full Python gate with coverage
+        if: "!cancelled()"
+        run: make ci-python
