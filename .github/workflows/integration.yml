@@ -1,0 +1,36 @@
+name: Rust CI with Python brain
+on:
+  push:
+    branches: [codex/mac-rust-brain-2431]
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: YichengQiao/freefall
+          ref: 2ced600e49126e268f53caf643b8e3c973919321
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Run repository Rust gate with the Python brain
+        run: |
+          set -eo pipefail
+          test "$(git rev-parse HEAD)" = 2ced600e49126e268f53caf643b8e3c973919321
+          sw_vers
+          rustup toolchain install 1.98.1 --profile minimal --component rustfmt --component clippy --no-self-update
+          rustup target add x86_64-pc-windows-msvc --toolchain 1.98.1
+          python -m venv .venv
+          make ci-rust
+      - name: Verify all ten core brain tests ran without skip messages
+        run: |
+          set -eo pipefail
+          export FREEFALL_PYTHON="$PWD/.venv/bin/python"
+          "$FREEFALL_PYTHON" -c 'import freefall,sys; print(sys.version)'
+          cargo +1.98.1 test --offline --locked --manifest-path clients/Cargo.toml -p freefall-client-core --test brain_e2e -- --nocapture 2>&1 | tee "$RUNNER_TEMP/brain-e2e.log"
+          grep -F '10 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/brain-e2e.log"
+          if grep -F 'skipped:' "$RUNNER_TEMP/brain-e2e.log"; then exit 1; fi
