@@ -109,7 +109,10 @@ class QwenOmniBackend(OpenAIRealtimeBackend):
         """Cheap check for the frame pump, also used by direct callers."""
         if self._ws is None:
             raise ProviderError("Realtime WebSocket is not connected")
-        return self._audio_started and _fits_screen(frame)
+        if not self._audio_started or not _fits_screen(frame):
+            return False
+        # During encoder backoff, skip decoding only frames that need recompression.
+        return len(frame.jpeg) <= MAX_JPEG_BYTES or time.monotonic() >= self._retry_encode_at
 
     async def send_frame(self, frame: Frame, note: str = "") -> bool:
         return await self.send_screen(frame, None, lambda _: False)
@@ -120,7 +123,7 @@ class QwenOmniBackend(OpenAIRealtimeBackend):
         ws = self._ws
         jpeg = frame.jpeg
         if len(jpeg) > MAX_JPEG_BYTES:
-            if image is None or time.monotonic() < self._retry_encode_at:
+            if image is None:
                 return False
             fitted = await asyncio.to_thread(_fit_jpeg, image)
             if self._ws is not ws:

@@ -163,16 +163,20 @@ def test_qwen_failed_encoding_is_paced_without_blocking_a_small_frame(monkeypatc
         encode = Mock(return_value=None)
         monkeypatch.setattr("freefall.live.qwen._fit_jpeg", encode)
         frame = screen()
+        decode = Mock(wraps=Image.open)
+        monkeypatch.setattr(Image, "open", decode)
         for _ in range(2):
             agent = await pump(b, frame)
             assert agent.metrics.frames_skipped == 1 and agent.metrics.frames_sent == 0
         encode.assert_called_once()
+        decode.assert_called_once()
         agent = await pump(b, screen((32, 24), busy=False))
         assert agent.metrics.frames_sent == b.frames_sent == 1
         assert b._ws.send.await_count == 2
         clock.monotonic.return_value += 1
         await pump(b, frame)
         assert encode.call_count == 2
+        assert decode.call_count == 3
 
     asyncio.run(run())
 
