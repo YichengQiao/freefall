@@ -1718,7 +1718,8 @@ class Session:
             if sys.platform.startswith("linux"):
                 raise ValueError(
                     "On Linux, MCP needs a Freefall client connected to the same brain for screen access. "
-                    "Running the brain alone does not share a screen."
+                    "Keep the client running. Check that MCP and the brain use the same home directory "
+                    "and that FREEFALL_PORT in MCP matches the brain port (default 8765)."
                 )
             from ..capture.backends import make_backend
             from ..capture.capturer import Capturer

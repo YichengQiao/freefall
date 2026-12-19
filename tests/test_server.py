@@ -391,6 +391,7 @@ def test_linux_local_mcp_needs_a_client_only_for_screen_tools(monkeypatch):
                 assert result.isError
                 text = result.content[0].text
                 assert "Linux" in text and "client" in text and "brain" in text and "Quartz" not in text
+                assert "FREEFALL_PORT" in text and "8765" in text
             assert session.capture is None
             denied = await client.call_tool("freefall_run_task", {"text": "hi", "mode": "drive"})
             assert denied.isError and "mode unavailable" in denied.content[0].text
