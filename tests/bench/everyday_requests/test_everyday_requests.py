@@ -113,8 +113,8 @@ async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[Fake
             async def loop() -> None:
                 """Act as the Mac until the task ends: answer every command, then show the screen."""
                 nonlocal state
-                # The server job can finish while its final messages are still
-                # in transit. Score the state the client actually received.
+                # The server job can finish before the final error and task
+                # update reach this client. The case timeout bounds the wait.
                 while state not in ("done", "stopped"):
                     raw = await ws.recv()
                     if isinstance(raw, bytes):
