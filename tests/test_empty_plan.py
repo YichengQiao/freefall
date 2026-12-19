@@ -60,12 +60,14 @@ def test_stopping_before_the_first_token_is_not_a_model_failure(monkeypatch):
     assert not result.failed_model
 
 
-def anthropic_reply(reason):
+def anthropic_reply(reason, *, text=None):
     frames = [
         {"type": "message_start", "message": {"usage": {"input_tokens": 12}}},
         {"type": "message_delta", "delta": {"stop_reason": reason, "stop_sequence": "private text"}},
         {"type": "message_stop"},
     ]
+    if text is not None:
+        frames.insert(1, {"type": "content_block_delta", "delta": {"type": "text_delta", "text": text}})
     return "".join(f"data: {json.dumps(frame)}\n\n" for frame in frames)
 
 
@@ -91,9 +93,18 @@ def test_anthropic_does_not_repeat_an_old_or_unknown_reason(monkeypatch, reason)
 
 def test_anthropic_stop_reason_does_not_replace_text_or_a_user_stop(monkeypatch):
     provider = AnthropicProvider("test", "fake", "https://example.invalid")
-    delta = {"type": "content_block_delta", "delta": {"type": "text_delta", "text": 'done "ready"'}}
-    body = anthropic_reply("end_turn").replace("\n\n", f"\n\ndata: {json.dumps(delta)}\n\n", 1)
+    body = anthropic_reply("end_turn", text='done "ready"')
     result = plan(monkeypatch, body, provider=provider)
     assert result.status == "done" and result.summary == "ready"
     result = plan(monkeypatch, anthropic_reply("end_turn"), provider=provider, stop=True)
     assert result.status == "stopped" and not result.failed_model
+
+
+@pytest.mark.parametrize("delta", ["private text", ["max_tokens"], 1, [], False])
+def test_malformed_anthropic_message_delta_is_a_provider_error(monkeypatch, delta):
+    provider = AnthropicProvider("test", "fake", "https://example.invalid")
+    event = {"type": "message_delta", "delta": delta}
+    body = f'data: {json.dumps(event)}\n\ndata: {{"type": "message_stop"}}\n\n'
+    result = plan(monkeypatch, body, provider=provider)
+    assert result.status == "error" and result.failed_model == "anthropic:test"
+    assert result.error == "Anthropic sent an invalid message delta"

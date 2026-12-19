@@ -94,7 +94,10 @@ class AnthropicProvider:
                 self.timing.input_tokens = usage.get("input_tokens")
             elif kind == "message_delta":
                 self.timing.output_tokens = ev.get("usage", {}).get("output_tokens")
-                reason = (ev.get("delta") or {}).get("stop_reason")
+                delta = ev.get("delta")
+                if delta is not None and not isinstance(delta, dict):
+                    raise ProviderError("Anthropic sent an invalid message delta")
+                reason = delta.get("stop_reason") if delta else None
                 if reason in _STOP_REASONS:
                     note = f"Anthropic stop_reason={reason}"
                 if reason == "max_tokens":
