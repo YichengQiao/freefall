@@ -1,0 +1,116 @@
+name: macOS Unicode event boundary checks
+on:
+  push:
+    branches: [codex/mac-unicode-check-1067]
+permissions:
+  contents: read
+jobs:
+  swift:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 67d375713405aab12cea4bc5eadab121d822af71
+          persist-credentials: false
+      - name: Reproduce oversized Unicode plans without posting input
+        run: |
+          set -eo pipefail
+          sw_vers
+          uname -m
+          swift --version
+          git apply - <<'PATCH'
+          diff --git a/app/Tests/FreefallCoreTests/MappingAndPlanTests.swift b/app/Tests/FreefallCoreTests/MappingAndPlanTests.swift
+          index 380c35d..b73fb49 100644
+          --- a/app/Tests/FreefallCoreTests/MappingAndPlanTests.swift
+          +++ b/app/Tests/FreefallCoreTests/MappingAndPlanTests.swift
+          @@ -93,6 +93,28 @@ import Testing
+                   #expect(e.map { $0.text?.utf16.count ?? 0 } == [20, 2])
+               }
+           
+          +    @Test func oversizedGraphemesStayWithinTheUnicodeEventLimit() throws {
+          +        let marks = String(repeating: "\u{0301}", count: 40)
+          +        let joined = String(repeating: "😀\u{200D}", count: 7) + "😀"
+          +        for text in ["a" + marks, "prefix" + joined + "tail", joined + "\r\n" + "e\u{0301}"] {
+          +            var held = HeldState()
+          +            let events = try EventPlanner.plan(.type(text: text), mapping: nil, held: &held)
+          +            let chunks = events.compactMap(\.text)
+          +            #expect(chunks.count == events.count)
+          +            #expect(chunks.allSatisfy { (1...EventPlanner.typeChunk).contains($0.utf16.count) })
+          +            #expect(Array(chunks.joined().utf16) == Array(text.utf16))
+          +        }
+          +    }
+          +
+          +    @Test func fittingGraphemesMoveIntactToTheNextEvent() throws {
+          +        let prefix = String(repeating: "x", count: 19)
+          +        for suffix in ["e\u{0301}", "\r\n", "👩‍💻"] {
+          +            var held = HeldState()
+          +            let events = try EventPlanner.plan(.type(text: prefix + suffix), mapping: nil, held: &held)
+          +            #expect(events.compactMap(\.text) == [prefix, suffix])
+          +        }
+          +    }
+          +
+               @Test func scrollDirection() throws {
+                   var held = HeldState()
+                   let m = Mapping(shotW: 100, shotH: 100, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 100, heightPt: 100, scale: 1))
+          PATCH
+          if app/scripts/test.sh --filter MappingAndPlanTests > "$RUNNER_TEMP/red" 2>&1; then
+            echo "Expected the oversized case to fail on main"
+            exit 1
+          fi
+          tail -45 "$RUNNER_TEMP/red"
+          grep 'oversizedGraphemesStayWithinTheUnicodeEventLimit.*failed' "$RUNNER_TEMP/red"
+      - name: Verify the two planner regressions and full Swift suite
+        run: |
+          set -eo pipefail
+          git apply - <<'PATCH'
+          diff --git a/app/Sources/FreefallCore/EventPlan.swift b/app/Sources/FreefallCore/EventPlan.swift
+          index 9e4fd5f..f62a592 100644
+          --- a/app/Sources/FreefallCore/EventPlan.swift
+          +++ b/app/Sources/FreefallCore/EventPlan.swift
+          @@ -127,17 +127,29 @@ public enum EventPlanner {
+                       var evs: [OSEvent] = []
+                       var chunk = ""
+                       var units = 0
+          +            func flush() {
+          +                if !chunk.isEmpty { evs.append(OSEvent(.unicode, flags: f, text: chunk)) }
+          +                chunk = ""
+          +                units = 0
+          +            }
+                       for ch in text {
+                           let u = ch.utf16.count
+          -                if units + u > typeChunk {
+          -                    evs.append(OSEvent(.unicode, flags: f, text: chunk))
+          -                    chunk = ""
+          -                    units = 0
+          +                if units + u > typeChunk { flush() }
+          +                if u <= typeChunk {
+          +                    chunk.append(ch)
+          +                    units += u
+          +                    continue
+          +                }
+          +                // A single grapheme can exceed the event budget. Split only
+          +                // that grapheme at scalar boundaries, never inside a surrogate pair.
+          +                for scalar in ch.unicodeScalars {
+          +                    let width = scalar.value > 0xFFFF ? 2 : 1
+          +                    if units + width > typeChunk { flush() }
+          +                    chunk.unicodeScalars.append(scalar)
+          +                    units += width
+                           }
+          -                chunk.append(ch)
+          -                units += u
+                       }
+          -            if !chunk.isEmpty { evs.append(OSEvent(.unicode, flags: f, text: chunk)) }
+          +            flush()
+                       return evs
+                   case .press(let keys):
+                       let mods = keys.filter(Keys.isModifier)
+          PATCH
+          git diff --check
+          test "$(git hash-object app/Sources/FreefallCore/EventPlan.swift)" = "f62a592cb0b7ecd7aba4b58e45ee65a8b0310ef4"
+          test "$(git hash-object app/Tests/FreefallCoreTests/MappingAndPlanTests.swift)" = "b73fb490f0bdde0e1e3fd8f6f24b5f1bcce93d1e"
+          app/scripts/test.sh --filter MappingAndPlanTests 2>&1 | tee "$RUNNER_TEMP/green"
+          grep 'oversizedGraphemesStayWithinTheUnicodeEventLimit.*passed' "$RUNNER_TEMP/green"
+          grep 'fittingGraphemesMoveIntactToTheNextEvent.*passed' "$RUNNER_TEMP/green"
+          make ci-swift
