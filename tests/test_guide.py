@@ -5,6 +5,7 @@ planner is the scripted fake provider and the test plays the client.
 """
 
 import asyncio
+from contextlib import closing
 
 import pytest
 
@@ -229,7 +230,8 @@ def test_refused_card_does_not_discard_a_supported_guide_reply(reply, before):
     lines = [reply, card] if before else [card, reply]
     brain, rec = guide_brain(["\n".join([*lines, 'done "explained"']) + "\n"])
     brain.cfg.draw = False
-    result = asyncio.run(brain.run("where do I search"))
+    with closing(brain.tasks):
+        result = asyncio.run(brain.run("where do I search"))
     assert result.status == "done" and result.turns == 1
     assert rec.seen == [reply, 'done "explained"']
 
@@ -242,7 +244,8 @@ def test_guide_bookkeeping_is_not_a_reply_to_a_refused_card(extra, before, endin
     lines = [extra, card] if before else [card, extra]
     brain, rec = guide_brain(["\n".join(lines) + "\n" + ending, 'say "Use Search."\n'])
     brain.cfg.draw = False
-    result = asyncio.run(brain.run("where do I search"))
+    with closing(brain.tasks):
+        result = asyncio.run(brain.run("where do I search"))
     assert result.status == "done" and result.turns == 2
     assert rec.seen == [extra, 'say "Use Search."']
 
@@ -250,7 +253,8 @@ def test_guide_bookkeeping_is_not_a_reply_to_a_refused_card(extra, before, endin
 def test_repeated_refused_cards_do_not_claim_success():
     brain, rec = guide_brain(['answer "Use Search."\ndone "explained"\n'] * 3)
     brain.cfg.draw = False
-    result = asyncio.run(brain.run("where do I search"))
+    with closing(brain.tasks):
+        result = asyncio.run(brain.run("where do I search"))
     assert result.status == "max_turns" and result.turns == 3
     assert rec.seen == []
 
