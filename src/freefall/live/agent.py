@@ -316,13 +316,18 @@ class LiveAgent:
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
-        await self.backend.connect(LIVE_PROMPT, TOOLS)
+        # A voice-only backend (ChatGPT Live) sees no screen and can only
+        # delegate: it gets the task tool and no frames.
+        delegates_only = getattr(self.backend, "delegates_only", False) is True
+        tools = [t for t in TOOLS if t.name == "task"] if delegates_only else TOOLS
+        await self.backend.connect(LIVE_PROMPT, tools)
         self.metrics.started_t = self.s.clock.now()
         self.loops = [
             asyncio.create_task(self._events()),
-            asyncio.create_task(self._frames()),
             asyncio.create_task(self._audio()),
         ]
+        if not delegates_only:
+            self.loops.append(asyncio.create_task(self._frames()))
 
     async def close(self) -> None:
         self.closed = True
