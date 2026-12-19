@@ -261,15 +261,55 @@ fn unterminated_quote(text: &str) -> bool {
     true
 }
 
+/// Straighten smart quotes used as delimiters, leaving the text between them as
+/// typed. Mirrors `_straighten_delimiters` in src/freefall/commands.py (#1768):
+/// inside a quoted argument, „ and “ are content, and only the straight
+/// delimiter or its closing form ends it.
+fn straighten_delimiters(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut quote: Option<char> = None;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        let straight = match c {
+            '“' | '”' | '„' => Some('"'),
+            '‘' | '’' => Some('\''),
+            _ => None,
+        };
+        match quote {
+            None => {
+                if let Some(q) = straight {
+                    quote = Some(q);
+                    out.push(q);
+                } else {
+                    if c == '"' || c == '\'' {
+                        quote = Some(c);
+                    }
+                    out.push(c);
+                }
+            }
+            Some(q) => {
+                if c == '\\' {
+                    out.push(c);
+                    if let Some(n) = chars.next() {
+                        out.push(n);
+                    }
+                    continue;
+                }
+                let closes = if q == '"' { c == '"' || c == '”' } else { c == '\'' || c == '’' };
+                if closes {
+                    quote = None;
+                    out.push(q);
+                } else {
+                    out.push(c);
+                }
+            }
+        }
+    }
+    out
+}
+
 fn clean(line: &str) -> String {
-    let s: String = line
-        .chars()
-        .map(|c| match c {
-            '“' | '”' | '„' => '"',
-            '‘' | '’' => '\'',
-            c => c,
-        })
-        .collect();
+    let s = straighten_delimiters(line);
     let r = res();
     let s = strip(&s).to_string();
     let s = r.prefix.sub(&s, 1, |_| String::new());

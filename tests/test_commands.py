@@ -90,3 +90,15 @@ def test_code_fences_and_flush():
     out = parse_all(text)
     assert [c.verb for c in out] == ["click", "press", "done"]
     assert [c.index for c in out] == [0, 1, 2]
+
+
+def test_curly_quotes_inside_typed_text_are_kept():
+    # #1768: only the delimiters are straightened, never the content.
+    assert cmd('type "It’s „gut“"').args["text"] == "It’s „gut“"
+    assert cmd('type "a „ b"').args["text"] == "a „ b"
+    assert cmd('type "l’été"').args["text"] == "l’été"
+
+
+def test_curly_quotes_still_work_as_delimiters():
+    assert cmd("type “smart quotes”").args["text"] == "smart quotes"
+    assert cmd("type ‘single’").args["text"] == "single"
