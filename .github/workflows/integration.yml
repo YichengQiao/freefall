@@ -1,0 +1,59 @@
+name: Render offline multilingual replies on macOS
+on:
+  push:
+    branches: [codex/mac-reply-language-1359]
+permissions:
+  contents: read
+jobs:
+  readiness:
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 67d375713405aab12cea4bc5eadab121d822af71
+          persist-credentials: false
+      - name: Compare SystemSpeech on main and the reviewed file
+        run: |
+          set -eo pipefail
+          sw_vers
+          swift --version
+          git fetch --depth=1 https://github.com/walidboulanouar/freefall.git refs/pull/2347/head
+          test "$(git rev-parse FETCH_HEAD)" = 2ae38d629cf811ee3e36711172c238a92bd5f61d
+          git show FETCH_HEAD:app/Sources/FreefallClient/Speech.swift > "$RUNNER_TEMP/patched.swift"
+          test "$(git hash-object "$RUNNER_TEMP/patched.swift")" = 9520caefd5b1dd6686651cc7fd19a17ca713f14f
+          for mode in main patched; do
+            echo "Rendering $mode"
+            python3 - "$mode" <<'PY'
+          from pathlib import Path
+          import os,sys
+          temp=Path(os.environ['RUNNER_TEMP'])
+          src=(temp/'patched.swift' if sys.argv[1]=='patched' else Path('app/Sources/FreefallClient/Speech.swift')).read_text()
+          test=Path('app/Tests/FreefallClientTests/SpokenReplyTests.swift').read_text()
+          print('import AVFoundation\nimport Foundation\nimport NaturalLanguage')
+          out='import AVFoundation\nimport Foundation\nimport NaturalLanguage\n'
+          out+=src[src.index('public protocol SpeechEngine'):src.index('/// What the user picked')]
+          out+=src[src.index('public final class SystemSpeech'):src.index('// MARK: -',src.index('public final class SystemSpeech'))]
+          out+='@main struct Probe {\n'+test[test.index('    static func render'):test.index('    @Test func onDevice')]
+          (temp/'probe.swift').write_text(out)
+          PY
+            cat >> "$RUNNER_TEMP/probe.swift" <<'SWIFT'
+              static func main() async {
+                  print("System language",AVSpeechSynthesisVoice.currentLanguageCode())
+                  let speaker = SystemSpeech()
+                  let lines = ["Opening Mail and writing to Sam now.", "好的，我现在打开邮件，给小明写信。", "好的，打开 Mail。", "好的", "已完成", "已打开 Safari。", "文件已保存。", "打开 Mail。"]
+                  for line in lines {
+                      let recognizer=NLLanguageRecognizer()
+                      recognizer.processString(line)
+                      let guess=recognizer.languageHypotheses(withMaximum:1).first
+                      guard let u = speaker.utterance(line) else { continue }
+                      let r = await render(u, to:nil)
+                      print("AUDIO",line,guess?.key.rawValue ?? "-",guess?.value ?? 0,u.voice?.language ?? "default",Double(r.frames)/max(r.rate,1),r.peak)
+                  }
+              }
+          }
+          SWIFT
+            swiftc -parse-as-library -swift-version 5 "$RUNNER_TEMP/probe.swift" -o "$RUNNER_TEMP/probe"
+            "$RUNNER_TEMP/probe"
+          done
