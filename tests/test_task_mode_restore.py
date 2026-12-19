@@ -157,3 +157,35 @@ def test_revoked_drive_consent_is_not_restored_after_a_task(monkeypatch):
             await session.close()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("first", ["task", "type hello"])
+@pytest.mark.parametrize("second", ["follow up", "type again"])
+def test_stop_before_first_step_restores_mode_for_next_request(monkeypatch, first, second):
+    async def run():
+        session = local_session()
+        session.capture = SimpleNamespace(stop=lambda: None)
+        session.mode = "dry-run"
+        session.consent = True
+        seen = []
+
+        async def record(*args, **kwargs):
+            seen.append(session.mode)
+
+        monkeypatch.setattr(session, "brain", lambda *a, **k: fake_brain(session))
+        monkeypatch.setattr(session, "plan", record)
+        monkeypatch.setattr(session, "run_instant", record)
+        try:
+            await session.call("run_task", text=first, mode="drive")
+            job = session.job
+            await session.call("stop")
+            assert job.cancelled() and not seen
+
+            await session.call("run_task", text=second)
+            await session.job
+            assert seen == ["dry-run"]
+            assert session.mode == "dry-run"
+        finally:
+            await session.close()
+
+    asyncio.run(run())
