@@ -1,11 +1,11 @@
-name: macOS Python coverage and everyday requests
+name: macOS Live Python gate
 on:
   push:
-    branches: [codex/macos-bench-2085]
+    branches: [codex/mac-live-regressions-96]
 permissions:
   contents: read
 jobs:
-  python-macos:
+  live-1786:
     runs-on: macos-latest
     timeout-minutes: 30
     env:
@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: YichengQiao/freefall
-          ref: ab4318ec954e5c758a1052cd24d7e90406eebf43
+          ref: 79cd7c156902c9a739c7aa161be7f8627f0e6d71
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
@@ -25,9 +25,27 @@ jobs:
           sw_vers
           uname -m
           python -V
-          test "$(git rev-parse HEAD)" = "ab4318ec954e5c758a1052cd24d7e90406eebf43"
+          test "$(git rev-parse HEAD)" = "79cd7c156902c9a739c7aa161be7f8627f0e6d71"
           make ci-python
-      - name: Report the benchmark scores separately
-        if: "!cancelled()"
+  live-1792:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: YichengQiao/freefall
+          ref: f5a696acb5f097388a0667db2514405530a86c78
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Run the repository Python gate
         run: |
-          .venv/bin/python -m pytest -q -s tests/bench/everyday_requests
+          set -eu
+          sw_vers
+          uname -m
+          python -V
+          test "$(git rev-parse HEAD)" = "f5a696acb5f097388a0667db2514405530a86c78"
+          make ci-python
