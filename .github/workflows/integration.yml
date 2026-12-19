@@ -1,0 +1,70 @@
+name: Render offline multilingual replies on macOS
+on:
+  push:
+    branches: [codex/mac-reply-language-1369]
+permissions:
+  contents: read
+jobs:
+  readiness:
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 67d375713405aab12cea4bc5eadab121d822af71
+          persist-credentials: false
+      - name: Compare single and combined Chinese language scores
+        run: |
+          set -eo pipefail
+          sw_vers
+          swift --version
+          git fetch --depth=1 https://github.com/walidboulanouar/freefall.git refs/pull/2347/head
+          test "$(git rev-parse FETCH_HEAD)" = 2ae38d629cf811ee3e36711172c238a92bd5f61d
+          git show FETCH_HEAD:app/Sources/FreefallClient/Speech.swift > "$RUNNER_TEMP/patched.swift"
+          test "$(git hash-object "$RUNNER_TEMP/patched.swift")" = 9520caefd5b1dd6686651cc7fd19a17ca713f14f
+          for mode in patched grouped; do
+            echo "Rendering $mode"
+            python3 - "$mode" <<'PY'
+          from pathlib import Path
+          import os,sys
+          temp=Path(os.environ['RUNNER_TEMP'])
+          src=(temp/'patched.swift' if sys.argv[1] in ('patched','grouped') else Path('app/Sources/FreefallClient/Speech.swift')).read_text()
+          if sys.argv[1]=='grouped':
+              assert src.count('confidence >= 0.6')==1
+              src=src.replace('confidence >= 0.6','''confidence >= 0.6 || (language == .simplifiedChinese || language == .traditionalChinese) && recognizer.languageHypotheses(withMaximum: 8).filter { $0.key == .simplifiedChinese || $0.key == .traditionalChinese }.values.reduce(0, +) >= 0.6''')
+          test=Path('app/Tests/FreefallClientTests/SpokenReplyTests.swift').read_text()
+          print('import AVFoundation\nimport Foundation\nimport NaturalLanguage')
+          out='import AVFoundation\nimport Foundation\nimport NaturalLanguage\n'
+          out+=src[src.index('public protocol SpeechEngine'):src.index('/// What the user picked')]
+          out+=src[src.index('public final class SystemSpeech'):src.index('// MARK: -',src.index('public final class SystemSpeech'))]
+          out+='@main struct Probe {\n'+test[test.index('    static func render'):test.index('    @Test func onDevice')]
+          (temp/'probe.swift').write_text(out)
+          PY
+            cat >> "$RUNNER_TEMP/probe.swift" <<'SWIFT'
+              static func main() async {
+                  print("System language",AVSpeechSynthesisVoice.currentLanguageCode())
+                  let speaker = SystemSpeech()
+                  if let voice = AVSpeechSynthesisVoice(language:"en-US") {
+                      let pinned = SystemSpeech(voice:voice.identifier)
+                      precondition(pinned.utterance("已完成")?.voice?.identifier == voice.identifier)
+                      print("Pinned English voice preserved")
+                  } else { fatalError("missing English voice") }
+                  precondition(SystemSpeech.voice(for:"已完成",system:"zh-Hans-CN") == nil)
+                  let lines = ["ok", "OK.", "Done", "完成", "保存", "東京", "日本語", "保存しました。", "ありがとうございます", "下載完成。", "已儲存", "取消了", "正在处理。", "已经完成。", "再见", "邮件已发送。", "收到。", "已取消。", "你好", "谢谢", "稍等", "确认", "稍等一下。", "Opening Mail and writing to Sam now.", "好的，我现在打开邮件，给小明写信。", "好的，打开 Mail。", "好的", "已完成", "已打开 Safari。", "文件已保存。", "打开 Mail。"]
+                  for line in lines {
+                      let recognizer=NLLanguageRecognizer()
+                      recognizer.processString(line)
+                      let guess=recognizer.languageHypotheses(withMaximum:1).first
+                      guard let u = speaker.utterance(line) else { continue }
+                      let probs=recognizer.languageHypotheses(withMaximum:8)
+                      let sum=(probs[.simplifiedChinese] ?? 0)+(probs[.traditionalChinese] ?? 0)
+                      let r = await render(u, to:nil)
+                      print("AUDIO",line,guess?.key.rawValue ?? "-",guess?.value ?? 0,sum,u.voice?.language ?? "default",Double(r.frames)/max(r.rate,1),r.peak)
+                  }
+              }
+          }
+          SWIFT
+            swiftc -parse-as-library -swift-version 5 "$RUNNER_TEMP/probe.swift" -o "$RUNNER_TEMP/probe"
+            "$RUNNER_TEMP/probe"
+          done
