@@ -52,6 +52,9 @@ class WebKitCallTransport:
     """One call through the helper process. Spawns lazily on offer."""
 
     out_rate = 24_000  # unused (no PCM path), kept for the protocol shape
+    # The WebView captures the microphone and plays the reply itself, so the
+    # agent must not also pump client microphone PCM into this transport.
+    owns_client_audio = True
 
     def __init__(self, helper: str | Path | None = None, *, silent: bool | None = None):
         self._explicit = helper

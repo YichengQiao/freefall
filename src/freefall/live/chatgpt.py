@@ -42,6 +42,7 @@ class CallTransport(Protocol):
     """One WebRTC call: an audio track each way and the `oai-events` data channel."""
 
     out_rate: int  # PCM16 mono rate of the audio this transport yields
+    owns_client_audio: bool  # transport captures mic and plays audio itself
 
     async def offer(self) -> str: ...
     async def answer(self, sdp: str) -> None: ...
@@ -158,6 +159,10 @@ class ChatGPTLiveBackend:
         if self._transport is None:
             raise ProviderError("ChatGPT Live needs a WebRTC transport, and this build has none yet")
         return self._transport
+
+    @property
+    def owns_client_audio(self) -> bool:
+        return getattr(self._transport, "owns_client_audio", False) is True
 
     async def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
         # `system` and `tools` describe screen tools v3 cannot use; the voice

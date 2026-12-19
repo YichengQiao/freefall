@@ -23,6 +23,7 @@ class FakeCall:
     """A WebRTC call without a network: records what goes out, replays what comes in."""
 
     out_rate = 48_000
+    owns_client_audio = False
 
     def __init__(self):
         self.answered: str | None = None
@@ -304,3 +305,73 @@ def test_make_backend_builds_it_without_a_transport():
 
     b = make_backend("chatgpt-live:default", Config())
     assert isinstance(b, ChatGPTLiveBackend) and b.name == "chatgpt-live:default"
+
+
+def test_delegation_runs_the_planner_and_the_note_comes_back():
+    class FakeSession:
+        def __init__(self):
+            self.clock = type("C", (), {"now": staticmethod(lambda: 0.0)})()
+            self.live = None
+            self.started: list[tuple[str, bool]] = []
+            self.job = asyncio.get_event_loop().create_future()
+            self.job.set_result(None)
+            self.tasks = type("T", (), {"get": staticmethod(lambda task_id: task_id)})()
+
+        async def start(self, text, user=True):
+            self.started.append((text, user))
+            return {"task_id": 7, "state": "running"}
+
+        def describe(self, task):
+            return {"state": "done", "notes": ["Safari is open"]}
+
+        async def emit(self, *args, **kwargs):
+            return None
+
+        async def emit_media(self, *args, **kwargs):
+            return None
+
+    async def run():
+        codex = FakeCodex()
+        call = FakeCall()
+        call.owns_client_audio = True
+        b, _, _ = backend(codex, call)
+        s = FakeSession()
+        agent = LiveAgent(s, b, resolver=None, decider=None, speak=True)
+        s.live = agent
+        await agent.start()
+        loop_names = [t.get_coro().__name__ for t in agent.loops]
+        agent.feed_audio(b"\1\0" * 100)
+        await call.inbox.put(
+            (
+                "event",
+                {
+                    "type": "delegation.created",
+                    "item": {
+                        "id": "item_42",
+                        "type": "delegation",
+                        "target": "client",
+                        "content": [{"type": "input_text", "text": "please open Safari"}],
+                    },
+                },
+            )
+        )
+
+        async def wait_note():
+            while True:
+                for ev in call.sent:
+                    if ev.get("type") == "session.context.append":
+                        return ev
+                await asyncio.sleep(0.01)
+
+        note = await asyncio.wait_for(wait_note(), timeout=5)
+        await agent.close()
+        return s, call, loop_names, note
+
+    s, call, loop_names, note = asyncio.run(run())
+    assert s.started == [("please open Safari", False)]
+    assert note["content"][0]["text"] == "[Freefall note] Delegated task #7 ended (done): Safari is open"
+    assert any(
+        ev.get("type") == "delegation.context.append" and ev.get("delegation_item_id") == "item_42" for ev in call.sent
+    )
+    assert "_audio" not in loop_names and "_frames" not in loop_names
+    assert call.audio == []

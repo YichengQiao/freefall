@@ -51,6 +51,7 @@ def test_offer_answer_event_roundtrip(tmp_path, monkeypatch):
 async def _roundtrip(tmp_path, monkeypatch):
     monkeypatch.setenv("FREEFALL_CALL_HELPER", _fake_helper(tmp_path))
     t = wk.WebKitCallTransport(silent=True)
+    assert t.owns_client_audio is True
     assert await t.offer() == "FAKE-OFFER"
     await t.answer("FAKE-ANSWER")
     await t.send_audio(b"\x00\x00", 24_000)  # no-op, must not raise
