@@ -106,6 +106,10 @@ class WebKitCallTransport:
                         await self._events.put({"type": "error", "error": {"message": text}})
         except Exception:
             pass
+        # EOF ends the event stream, but offer() waits on a separate future.
+        pending = self._pending_offer
+        if pending is not None and not pending.done():
+            pending.set_exception(ProviderError("the call helper stopped before sending an SDP offer"))
         self._ready.set()
         await self._events.put(None)
 

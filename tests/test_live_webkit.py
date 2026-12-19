@@ -31,12 +31,12 @@ for line in sys.stdin:
 )
 
 
-def _fake_helper(tmp_path) -> str:
+def _fake_helper(tmp_path, script=FAKE_HELPER) -> str:
     # Windows ignores the shebang line and cannot launch the extensionless
     # file (WinError 193), so the fake helper is a .py file there and the
     # transport starts it through the interpreter (see webkit._start).
     path = tmp_path / ("freefall-call-helper.py" if sys.platform == "win32" else "freefall-call-helper")
-    path.write_text(FAKE_HELPER)
+    path.write_text(script, encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
     return str(path)
 
@@ -92,3 +92,29 @@ def test_create_uses_webkit_transport_on_macos(monkeypatch):
     b = make_backend("chatgpt-live:default", Config())
     assert isinstance(b, ChatGPTLiveBackend)
     assert isinstance(b.transport, wk.WebKitCallTransport)
+
+
+@pytest.mark.parametrize("report", [False, True])
+def test_helper_exits_during_offer(tmp_path, report):
+    # Wait for the request so this exercises offer negotiation, not startup.
+    script = (
+        f"#!{sys.executable}\n"
+        + """
+import json, sys
+print(json.dumps({"type": "ready"}), flush=True)
+assert json.loads(sys.stdin.readline())["cmd"] == "offer"
+"""
+    )
+    if report:
+        script += 'print(json.dumps({"type": "error", "message": "offer failed"}), flush=True)\n'
+
+    async def run():
+        transport = wk.WebKitCallTransport(helper=_fake_helper(tmp_path, script), silent=True)
+        try:
+            expected = "offer failed" if report else "stopped before sending"
+            with pytest.raises(ProviderError, match=expected):
+                await asyncio.wait_for(transport.offer(), timeout=5)
+        finally:
+            await transport.close()
+
+    asyncio.run(run())
