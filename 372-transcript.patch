@@ -1,0 +1,106 @@
+From 0db25399f3676f1c2c3cd153501ed66707fd0d97 Mon Sep 17 00:00:00 2001
+From: YichengQiao <81204820+YichengQiao@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 02:29:45 +0800
+Subject: [PATCH] Keep failed and incomplete Realtime transcripts partial
+
+Only suppress finalization when the backend identifies an abandoned response. Keep the error, the cancellation count and the next reply independent. Test all three through a fake socket.
+---
+ src/freefall/live/agent.py  |  2 +-
+ src/freefall/live/base.py   |  1 +
+ src/freefall/live/openai.py |  2 +-
+ tests/test_live.py          | 47 +++++++++++++++++++++++++++++++++++++
+ 4 files changed, 50 insertions(+), 2 deletions(-)
+
+diff --git a/src/freefall/live/agent.py b/src/freefall/live/agent.py
+index 6fb33c7..61ec77e 100644
+--- a/src/freefall/live/agent.py
++++ b/src/freefall/live/agent.py
+@@ -468,7 +468,7 @@ class LiveAgent:
+             self.metrics.interrupts += 1
+             await s.emit("live.activity", who="agent", active=False, interrupted=True)
+         elif ev.kind == "turn_complete":
+-            if self.agent_text.strip():
++            if not ev.discard_transcript and self.agent_text.strip():
+                 self.trace.append({"t": round(s.clock.now(), 3), "agent": self.agent_text[-200:]})
+                 await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=True)
+             self.agent_text = ""
+diff --git a/src/freefall/live/base.py b/src/freefall/live/base.py
+index 4e53be1..7571c21 100644
+--- a/src/freefall/live/base.py
++++ b/src/freefall/live/base.py
+@@ -70,6 +70,7 @@ class LiveEvent:
+     audio: bytes = b""
+     active: bool = False
+     usage: Usage | None = None
++    discard_transcript: bool = False  # turn_complete for an abandoned reply
+ 
+ 
+ class LiveBackend(Protocol):
+diff --git a/src/freefall/live/openai.py b/src/freefall/live/openai.py
+index c4afb11..5e00aaa 100644
+--- a/src/freefall/live/openai.py
++++ b/src/freefall/live/openai.py
+@@ -232,7 +232,7 @@ class OpenAIRealtimeBackend:
+                     yield LiveEvent("error", text=f"Realtime response: {status}")
+                 if resp.get("usage"):
+                     yield LiveEvent("usage", usage=usage_from(resp["usage"]))
+-                yield LiveEvent("turn_complete")
++                yield LiveEvent("turn_complete", discard_transcript=status in ("failed", "incomplete"))
+             elif kind == "error":
+                 err = ev.get("error") or {}
+                 yield LiveEvent("error", text=str(err.get("code") or err.get("message") or "error"))
+diff --git a/tests/test_live.py b/tests/test_live.py
+index a40b67c..3579c0e 100644
+--- a/tests/test_live.py
++++ b/tests/test_live.py
+@@ -1406,3 +1406,50 @@ def test_live_start_error_hides_proxy_passwords_with_slash_or_at(monkeypatch, ca
+     for text in (shown, log):
+         assert "InvalidProxy" in text and "127.0.0.1:9" in text
+         assert "Pr0xy" not in text and "S3cret" not in text, text
++
++
++@pytest.mark.parametrize(
++    "status, expected, errors, interrupts",
++    [
++        ("failed", [], ["Realtime response: failed"], 0),
++        ("incomplete", [], ["Realtime response: incomplete"], 0),
++        ("cancelled", [], [], 1),
++        ("completed", ["first second"], ["unrelated"], 0),
++    ],
++)
++def test_realtime_final_transcript_scope(status, expected, errors, interrupts):
++    async def run():
++        s = Session(Config(provider="fake:scripted", decider="local", grounder=""), ws=AsyncMock())
++        backend = OpenAIRealtimeBackend(api_key="k")
++        agent = LiveAgent(s, backend, None, None)
++        delta = "response.output_text.delta"
++        frames = [{"type": delta, "delta": "first"}]
++        if status == "completed":
++            frames += [
++                {"type": "error", "error": {"code": "unrelated"}},
++                {"type": delta, "delta": " second"},
++            ]
++        frames += [
++            {"type": "response.done", "response": {"status": status}},
++            {"type": delta, "delta": "next"},
++            {"type": "response.done", "response": {"status": "completed"}},
++        ]
++        backend._ws = AsyncMock()
++        backend._ws.recv.side_effect = [json.dumps(frame) for frame in frames]
++        turns = 0
++        try:
++            async for event in backend.events():
++                await agent._on_event(event)
++                if event.kind == "turn_complete":
++                    turns += 1
++                    if turns == 2:
++                        break
++            assert agent.metrics.errors == errors
++            assert agent.metrics.interrupts == interrupts
++            sent = [json.loads(c.args[0]) for c in s.ws.send.await_args_list]
++            finals = [e["data"]["text"] for e in sent if e["type"] == "live.transcript" and e["data"]["final"]]
++            assert finals == [*expected, "next"]
++        finally:
++            await s.close()
++
++    asyncio.run(run())
