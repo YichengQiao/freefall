@@ -381,6 +381,7 @@ def test_linux_local_mcp_needs_a_client_only_for_screen_tools(monkeypatch):
         session = Session(Config(provider="fake", decider="fake"))
         async with create_connected_server_and_client_session(build(session)) as client:
             for name, args in [
+                ("run_task", {"text": "hi", "mode": "dry-run"}),
                 ("observe", {}),
                 ("act", {"lines": ["click 2 3"]}),
                 ("point", {"instruction": "Click Apply"}),
