@@ -118,8 +118,9 @@ number is an error. `--fake` has only display 1.
 For a single app, use `--private APP` on its own without `--display`.
 At startup, `--private APP` picks the monitor
 showing the largest part of the app's topmost visible window. It stays on
-that monitor for the session. If you move the app to another monitor, start
-a new session there.
+that monitor for the session, even if another monitor becomes primary. If
+the selected monitor disappears, Private mode stops. Start a new session
+after reconnecting the monitor or moving the app to another screen.
 
 The client is per-monitor DPI aware (v2), so global points are physical
 pixels and every display reports scale 1.
