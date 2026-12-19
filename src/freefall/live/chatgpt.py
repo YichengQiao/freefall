@@ -12,7 +12,8 @@ We report that as the `task` tool with `op: delegate`, so the planner does
 the screen work, and send the result back with `delegation.context.append`.
 
 Media go through a `CallTransport` so the backend is testable without a
-network. No transport ships yet: where WebRTC runs is open (see #932).
+network. On macOS the default transport is `WebKitCallTransport`, which
+drives a hidden WKWebView helper process (see live/webkit.py).
 """
 
 from __future__ import annotations
@@ -285,4 +286,8 @@ def create(model: str, config, transport: CallTransport | None = None, **kw) -> 
     planner = provider.create("", config)
     kw.pop("speak", None)  # v3 always answers with audio; LiveAgent decides what plays
     kw.pop("silence_ms", None)  # server-side turn taking, nothing to tune
+    if transport is None:
+        from .webkit import webkit_transport
+
+        transport = webkit_transport()
     return ChatGPTLiveBackend(model, transport=transport, client=planner._client, **kw)
