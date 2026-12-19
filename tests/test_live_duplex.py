@@ -332,11 +332,12 @@ def test_cumulative_usage_becomes_deltas():
 
 
 @pytest.mark.parametrize("kind", ["interaction.completed", "interaction.cancelled", "interaction.canceled"])
-def test_terminal_usage_is_counted_before_close(kind):
+@pytest.mark.parametrize("extra", [{}, {"input_tokens": "unknown"}])
+def test_terminal_usage_is_counted_before_close(kind, extra):
     sock = FakeSocket(
         [
             {"event_type": "interaction.status_update", "usage": {"input_tokens": 100, "output_tokens": 10}},
-            {"event_type": kind, "usage": {"total_output_tokens": 20}},
+            {"event_type": kind, "usage": {**extra, "total_output_tokens": 20}},
         ]
     )
     b, _ = backend(sock)
@@ -359,6 +360,20 @@ async def _usage_deltas(b):
         return [(e.usage.in_text, e.usage.out_text) async for e in b.events() if e.kind == "usage"]
     finally:
         await b.close()
+
+
+@pytest.mark.parametrize("bad", ["unknown", {"count": 9}, [9], True, 9.5, -1])
+def test_bad_counter_does_not_hide_other_usage(bad):
+    sock = FakeSocket(
+        [
+            {"event_type": "interaction.status_update", "usage": {"input_tokens": bad, "output_tokens": "10"}},
+            {"event_type": "interaction.status_update", "usage": {"input_tokens": 12, "output_tokens": bad}},
+            {"event_type": "interaction.cancelled", "usage": {"output_tokens": bad, "total_output_tokens": 15}},
+        ]
+    )
+    b, _ = backend(sock)
+
+    assert asyncio.run(_usage_deltas(b)) == [(0, 10), (12, 0), (0, 5)]
 
 
 def test_partial_and_replayed_usage_across_a_reconnect():

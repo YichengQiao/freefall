@@ -107,12 +107,24 @@ def fit_frame(frame: Frame, max_edge: int = MAX_EDGE) -> bytes:
     return buf.getvalue()
 
 
+def _token_count(value: Any) -> int:
+    # A bad optional counter must not interrupt delivery of the other events.
+    if isinstance(value, int) and not isinstance(value, bool):
+        return max(0, value)
+    if isinstance(value, str) and value.isdecimal():
+        try:
+            return int(value)
+        except ValueError:  # More digits than Python allows.
+            pass
+    return 0
+
+
 def usage_from(u: dict[str, Any]) -> Usage:
     """Cumulative usage on Duplex status and terminal events. Billing is by
     session minute. Keep token counts (thinking) when the server sends them."""
     out = Usage()
-    out.in_text = int(u.get("input_tokens") or u.get("total_input_tokens") or 0)
-    out.out_text = int(u.get("output_tokens") or u.get("total_output_tokens") or 0)
+    out.in_text = _token_count(u.get("input_tokens")) or _token_count(u.get("total_input_tokens"))
+    out.out_text = _token_count(u.get("output_tokens")) or _token_count(u.get("total_output_tokens"))
     return out
 
 
