@@ -31,6 +31,7 @@ from ..commands import (
     MAX_STROKES_PER_TURN,
     MUTATING,
     NORM1000,
+    SHOW_VERBS,
     Command,
     LineParser,
     Rejected,
@@ -499,7 +500,7 @@ class Brain:
         self._blip_sleep = asyncio.sleep  # the wait before planning a turn again after a model blip; tests replace it
         self.last_point = None  # PointResult of the last `point` line
         self._inspected = False  # guide: this turn asked to inspect, so another turn follows
-        self._answer_refused = False
+        self._answer_refused = self._guide_reply = False
         self._showed = False  # guide: this turn had a line that was not refused
         self._refused_turn = False  # background: a global shortcut was refused, skip the rest of the turn
         # Mouse drawing this turn (commands.MAX_STROKES_PER_TURN, MAX_STROKE_POINTS):
@@ -671,7 +672,7 @@ class Brain:
             return True  # a type line too long for this backend, and the rest of its turn
         # A done after a refused answer would mark an empty Guide turn as
         # shown. Let the planner see the refusal and try a supported reply.
-        if self.cfg.guide and cmd.verb == "done" and self._answer_refused and not self._showed:
+        if self.cfg.guide and cmd.verb == "done" and self._answer_refused and not self._guide_reply:
             return True
         return self.cfg.guide and cmd.verb not in GUIDE_VERBS
 
@@ -1362,6 +1363,8 @@ class Brain:
             self._finish_timing(timing)
             return
         self._showed = True
+        if self.cfg.guide and (cmd.verb == "say" or (cmd.verb in SHOW_VERBS and cmd.verb != "clear")):
+            self._guide_reply = True
         if cmd.verb == "inspect":
             self._inspected = True
         cmd = self._snap(cmd)
@@ -2417,7 +2420,7 @@ class Brain:
                 early = asyncio.create_task(self._early_done())
             self._turn_mutated = False
             self._inspected = self._showed = self._refused_turn = False
-            self._answer_refused = False
+            self._answer_refused = self._guide_reply = False
             self._turn_strokes = self._stroke_points = 0
             self._stroke_capped = False
             self._turn_verbs = set()
@@ -2503,7 +2506,9 @@ class Brain:
             if self.killswitch.stopped:  # also when a line stopped it after the stream ended
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
                 break
-            if self.cfg.guide and self._showed and (self._done_summary is not None or not self._inspected):
+            # A note, wait or clear may run even when the answer cannot be shown.
+            showed = self._guide_reply if self._answer_refused else self._showed
+            if self.cfg.guide and showed and (self._done_summary is not None or not self._inspected):
                 # Answered (or nothing more to look at): the user acts next.
                 # Nothing changed on screen, so there is nothing to verify.
                 # A turn whose lines were all refused gets another turn, with
