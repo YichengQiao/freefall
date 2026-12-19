@@ -1,0 +1,28 @@
+name: Swift Unicode and client regression checks
+on:
+  push:
+    branches: [codex/mac-unicode-drawing-20]
+permissions:
+  contents: read
+jobs:
+  swift:
+    runs-on: macos-26-intel
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: YichengQiao/freefall
+          ref: e1dce0ce3d146d55207698ca521213ce7cff1711
+          persist-credentials: false
+      - name: Check combined tree for PRs 2327 and 2213
+        run: |
+          set -eo pipefail
+          sw_vers
+          uname -m
+          swift --version
+          git fetch --no-tags https://github.com/YichengQiao/freefall.git f63401921612a6912a7cfa1b15c04378ae91a033
+          git restore --source=f63401921612a6912a7cfa1b15c04378ae91a033 --staged --worktree -- app/Tests/FreefallClientTests/DrawClientTests.swift app/Tests/FreefallClientTests/FlightDispatchTests.swift app/Tests/FreefallClientTests/GuideTests.swift
+          test "$(git write-tree)" = 80c4abb910692ef16fe83049a5c1aa591887b15f
+          git diff --exit-code
+      - name: Run the complete Swift gate
+        run: make ci-swift
