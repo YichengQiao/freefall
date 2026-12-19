@@ -31,16 +31,16 @@ Try a client against a local brain, with the fakes:
 cargo run --manifest-path clients/Cargo.toml -p freefall-linux -- --fake --text "show me a dry run"
 ```
 
+Modes: dry-run (the default), background (needs `--private`: it acts only on
+the bound app), guide (explain, point and draw; the client refuses every
+acting command itself) and drive (needs the app's consent flow, so the
+headless binaries refuse it).
+
 With `--text`, the Windows and Linux clients wait up to 30 seconds for the
 task by default. A local vision model can take longer to read the first
 frame. Set `--seconds 120` on the client to allow two minutes for the task.
 This is separate from the brain's model request timeout. A client timeout
 does not tell you which actions already ran. Check before repeating a task.
-
-Modes: dry-run (the default), background (needs `--private`: it acts only on
-the bound app), guide (explain, point and draw; the client refuses every
-acting command itself) and drive (needs the app's consent flow, so the
-headless binaries refuse it).
 
 ## Linux client
 
