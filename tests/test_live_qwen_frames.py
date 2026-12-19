@@ -236,3 +236,44 @@ def test_qwen_old_audio_write_cannot_enable_images_on_a_new_connection():
         new.send.assert_not_awaited()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("reconnect", [False, True])
+def test_qwen_queued_audio_stays_on_its_original_connection(monkeypatch, reconnect):
+    from freefall.providers.base import ProviderError
+
+    sockets = [AsyncMock(), AsyncMock()]
+    monkeypatch.setattr("freefall.live.openai.connect", Mock(side_effect=sockets))
+
+    async def run():
+        b = QwenOmniBackend(api_key="fake")
+        await b.connect("first", [])
+        async with b._lock:
+            queued = asyncio.create_task(b.send_audio(bytes(960), 16000))
+            await asyncio.sleep(0)  # The old audio is waiting for the writer.
+            await b.close()
+            if reconnect:
+                opening = asyncio.create_task(b.connect("second", []))
+                await asyncio.sleep(0)
+                assert b._ws is sockets[1].__aenter__.return_value
+        if not reconnect:
+            with pytest.raises(ProviderError, match="not connected"):
+                await queued
+            return
+
+        await asyncio.gather(queued, opening)
+        ws = sockets[1].__aenter__.return_value
+        frame = screen((32, 24), busy=False)
+        assert not await b.send_frame(frame)
+        await b.send_audio(b"\x01\x00" * 480, 16000)
+        assert await b.send_frame(frame)
+        events = [json.loads(call.args[0]) for call in ws.send.await_args_list]
+        assert [e["type"] for e in events] == [
+            "session.update",
+            "input_audio_buffer.append",
+            "input_image_buffer.append",
+        ]
+        assert base64.b64decode(events[1]["audio"]) == b"\x01\x00" * 480
+        await b.close()
+
+    asyncio.run(run())

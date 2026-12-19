@@ -99,11 +99,17 @@ class QwenOmniBackend(OpenAIRealtimeBackend):
         if not pcm:
             return
         ws = self._ws
-        await self._send(
-            {"type": "input_audio_buffer.append", "audio": base64.b64encode(resample_pcm16(pcm, rate, 16000)).decode()}
-        )
-        if self._ws is ws:
-            self._audio_started = True
+        if ws is None:
+            raise ProviderError("Realtime WebSocket is not connected")
+        audio = base64.b64encode(resample_pcm16(pcm, rate, 16000)).decode()
+        async with self._lock:
+            if self._ws is None:
+                raise ProviderError("Realtime WebSocket is not connected")
+            if self._ws is not ws:
+                return  # Never send queued audio into a different session.
+            await ws.send(json.dumps({"type": "input_audio_buffer.append", "audio": audio}))
+            if self._ws is ws:
+                self._audio_started = True
 
     def can_send_screen(self, frame: Frame) -> bool:
         """Cheap check for the frame pump, also used by direct callers."""
