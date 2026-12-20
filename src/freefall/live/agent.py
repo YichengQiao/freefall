@@ -63,6 +63,75 @@ NOT_PLAYING = float("-inf")
 BARGED_IN = "stopped: the user started talking over you"
 HEARD_STOP = "refused: the user said stop; nothing runs until they ask again"
 
+_WIKI_FILLER = {
+    "go", "to", "on", "the", "die", "der", "das", "ein", "eine", "einen", "zur",
+    "zu", "auf", "aufmachen", "oeffne", "öffne", "geh", "gehe", "open", "please",
+}
+
+
+def wikipedia_url_hint(text: str) -> str:
+    """A direct article URL for a spoken Wikipedia request, or "" if none.
+
+    The planner used to open the Wikipedia home page and report done, because
+    it navigated by clicks. Handing it the exact article URL lets it open the
+    page the user named in one step.
+    """
+    if "http" in text.lower() or "wikipedia" not in text.lower():
+        return ""
+    clean = text.split("\n")[0].strip().rstrip(".!?")
+    words = clean.replace("-", " ").replace("–", " ").split()
+    idx = next((i for i, w in enumerate(words) if w.lower().strip(".,!?") == "wikipedia"), -1)
+    if idx < 0:
+        return ""
+    after = [w.strip(".,!?") for w in words[idx + 1 :]]
+    while after and after[0].lower() in {"seite", "page", "von", "of", "zu", "about"}:
+        after = after[1:]
+    # "... von One Piece im Safari-Browser": the article ends where the
+    # words about the browser or the place begin.
+    for i, w in enumerate(after):
+        if w.lower() in {"im", "in", "auf", "mit", "bei", "on", "with", "using", "bitte", "please"}:
+            after = after[:i]
+            break
+    # Speech can put the verb last ("... von One Piece. gehe").
+    while after and after[-1].lower() in _WIKI_FILLER:
+        after = after[:-1]
+    article_words = after
+    if not article_words:
+        before = [w.strip(".,!?") for w in words[:idx]]
+        while before and before[0].lower() in _WIKI_FILLER:
+            before = before[1:]
+        article_words = before[-4:] if before else []
+    article = " ".join(article_words).strip()
+    if not article or article.lower() in {"seite", "page", "wikipedia"} or len(article) > 80:
+        return ""
+    lang = "en" if "page" in [w.lower() for w in words] else "de"
+    from urllib.parse import quote
+
+    slug = "_".join(article.split())
+    return f"https://{lang}.wikipedia.org/wiki/{quote(slug, safe='_-')}"
+
+
+def full_delegate_text(delegated: str, heard: str) -> str:
+    """The user's full utterance when the delegation is only a fragment of it.
+
+    The voice model sometimes delegates a clipped tail of what was said
+    ("…ikipedia-Seite.") while the final transcript on the agent holds the
+    whole sentence. The planner can only do what it receives, so prefer the
+    heard words whenever the delegation sits inside them.
+    """
+    text = " ".join(str(delegated or "").split())
+    heard = " ".join(str(heard or "").split())
+    if not text:
+        return heard
+    if heard and len(heard) > len(text):
+        low_text, low_heard = text.lower(), heard.lower()
+        for drop in range(0, 4):
+            core = low_text[drop:].rstrip('.!?')
+            if core and core in low_heard:
+                return heard
+    return text
+
+
 TOOLS = [
     ToolSpec(
         "act",
@@ -767,11 +836,33 @@ class LiveAgent:
         if op == "delegate":
             if not text.strip():
                 return {"ok": False, "error": "delegate needs text"}
+            text = full_delegate_text(text, getattr(self, "user_text", ""))
+            url = wikipedia_url_hint(text)
+            if url:
+                text = f"{text}\nOpen this exact URL directly first: {url}"
             try:
                 # The live model wrote this text: never a user task for memory.
                 t = await s.start(text, user=False)
             except ValueError as exc:
-                return {"ok": False, "error": str(exc)}
+                # A planner job already holds the turn ("open Safari" still
+                # looping, say): the new request used to die here as a bare
+                # "busy" error the voice model could only apologise for, and
+                # no task was ever created for it. Queue it behind the job
+                # instead. A busy Live act batch is short and stays a refusal.
+                job = getattr(s, "job", None)
+                if not (job is not None and not job.done() and not getattr(s, "acting", False)):
+                    return {"ok": False, "error": str(exc)}
+                watcher = asyncio.create_task(self._queued_delegate(text.strip()))
+                self.tasks.add(watcher)
+                watcher.add_done_callback(self.tasks.discard)
+                return {
+                    "ok": True,
+                    "queued": True,
+                    "note": (
+                        "another task is still running; this one is queued and will start "
+                        "when it ends. Tell the user it is queued, not started yet."
+                    ),
+                }
             watcher = asyncio.create_task(self._watch_delegate(t["task_id"]))
             self.tasks.add(watcher)
             watcher.add_done_callback(self.tasks.discard)
@@ -790,8 +881,26 @@ class LiveAgent:
             return {"ok": True}
         return {"ok": True, "tasks": [s.describe(t) for t in s.tasks.recent(8)]}
 
-    async def _watch_delegate(self, task_id: int) -> None:
-        job = self.s.job
+    async def _queued_delegate(self, text: str) -> None:
+        """Start a delegation that arrived while a planner job held the turn,
+        then report its end like a delegate that started right away."""
+        s = self.s
+        while not self.closed:
+            job = getattr(s, "job", None)
+            if job is None or job.done():
+                break
+            await asyncio.sleep(0.25)
+        if self.closed:
+            return
+        try:
+            t = await s.start(text, user=False)
+        except Exception:
+            return
+        await self._watch_delegate(t["task_id"], job=getattr(s, "job", None))
+
+    async def _watch_delegate(self, task_id: int, job=None) -> None:
+        if job is None:
+            job = self.s.job
         if job is not None:
             await asyncio.gather(job, return_exceptions=True)
         d = self.s.describe(self.s.tasks.get(task_id))

@@ -973,6 +973,71 @@ def test_live_batch_holds_the_turn_between_lines():
     asyncio.run(run())
 
 
+def test_delegate_while_a_planner_job_runs_is_queued_not_dropped():
+    """A second spoken request while a delegated job holds the turn used to
+    die as a bare busy error: the voice model apologised and no task was
+    ever created for it. It now queues behind the running job."""
+
+    async def run():
+        s, _ = local_session()
+        started = []
+        try:
+            await s.live_start()
+
+            async def fake_start(text, user=False):
+                started.append(text)
+                if len(started) == 1:
+                    raise ValueError("busy, stop the active task first")
+                s.job = asyncio.create_task(asyncio.sleep(0))
+                return {"task_id": 99, "state": "active"}
+
+            s.start = fake_start
+            s.describe = lambda t: {"state": "done", "notes": ["page open"]}
+            s.job = asyncio.create_task(asyncio.sleep(0.2))
+            out = await s.live.tool_task("delegate", "go to the One Piece Wikipedia page")
+            assert out["ok"] and out.get("queued"), out
+            async with asyncio.timeout(3):
+                while len(started) < 2:
+                    await asyncio.sleep(0.02)
+            assert len(started) == 2 and started[0] == started[1]
+            assert started[0].startswith("go to the One Piece Wikipedia page")
+            assert "https://en.wikipedia.org/wiki/One_Piece" in started[0]
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+def test_delegate_fragment_uses_the_full_heard_sentence_and_url():
+    """A clipped delegation tail ("...ikipedia-Seite.") must not starve the
+    planner of the article name. The full heard sentence wins, and a spoken
+    Wikipedia request carries the exact article URL so the planner opens it
+    directly instead of the home page."""
+
+    async def run():
+        s, _ = local_session()
+        started = []
+        try:
+            await s.live_start()
+
+            async def fake_start(text, user=False):
+                started.append(text)
+                s.job = asyncio.create_task(asyncio.sleep(0))
+                return {"task_id": 7, "state": "active"}
+
+            s.start = fake_start
+            s.describe = lambda t: {"state": "done", "notes": ["page open"]}
+            s.live.user_text = "Geh auf die Wikipedia-Seite von One Piece."
+            out = await s.live.tool_task("delegate", "ikipedia-Seite.")
+            assert out["ok"], out
+            assert started and started[0].startswith("Geh auf die Wikipedia-Seite von One Piece.")
+            assert "https://de.wikipedia.org/wiki/One_Piece" in started[0]
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
 def live_confirm_session(monkeypatch):
     """A Background session bound to FixtureApp whose gate asks about every
     line, with a fake client that records what it is sent."""
