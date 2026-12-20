@@ -2050,7 +2050,8 @@ class Brain:
         # Counted, not timed: a changed frame pushed during the turn can carry
         # the same clock reading as the turn's start where the clock is coarse.
         moved = changes0 is not None and getattr(self.ring, "changes", changes0) > changes0
-        if self._turn_keys == self._prev_keys and not moved:
+        typing = any(key.startswith(("type ", "el_type ")) for key in self._turn_keys)
+        if self._turn_keys == self._prev_keys and (not moved or typing):
             self._repeat_streak += 1
         else:
             self._repeat_streak = 0
