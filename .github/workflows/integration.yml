@@ -1,7 +1,7 @@
-name: Swift Unicode and client regression checks
+name: Swift queue marker and timeout
 on:
   push:
-    branches: [codex/mac-unicode-drawing-20]
+    branches: [codex/mac-queue-timeout-106]
 permissions:
   contents: read
 jobs:
@@ -12,17 +12,67 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: YichengQiao/freefall
-          ref: e1dce0ce3d146d55207698ca521213ce7cff1711
+          ref: f63401921612a6912a7cfa1b15c04378ae91a033
           persist-credentials: false
-      - name: Check combined tree for PRs 2327 and 2213
+      - name: Verify patched tree
         run: |
           set -eo pipefail
           sw_vers
-          uname -m
           swift --version
-          git fetch --no-tags https://github.com/YichengQiao/freefall.git f63401921612a6912a7cfa1b15c04378ae91a033
-          git restore --source=f63401921612a6912a7cfa1b15c04378ae91a033 --staged --worktree -- app/Tests/FreefallClientTests/DrawClientTests.swift app/Tests/FreefallClientTests/FlightDispatchTests.swift app/Tests/FreefallClientTests/GuideTests.swift
-          test "$(git write-tree)" = 80c4abb910692ef16fe83049a5c1aa591887b15f
-          git diff --exit-code
-      - name: Run the complete Swift gate
+          git apply --index - <<'PATCH'
+          diff --git a/app/Tests/FreefallClientTests/FlightDispatchTests.swift b/app/Tests/FreefallClientTests/FlightDispatchTests.swift
+          index a7a6192..30380de 100644
+          --- a/app/Tests/FreefallClientTests/FlightDispatchTests.swift
+          +++ b/app/Tests/FreefallClientTests/FlightDispatchTests.swift
+          @@ -31,11 +31,14 @@ import Testing
+               /// Follow the click through the serial executor and its main-queue completion.
+               /// A click deferred until landing would miss this marker: no frames advance.
+          -    @MainActor func drainDispatch(_ s: ClientSession) async {
+          -        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+          -            s.work.async { DispatchQueue.main.async { done.resume() } }
+          -        }
+          +    @MainActor func drainDispatch(_ s: ClientSession) async throws {
+          +        // The test timeout cancels the wait even if the executor never reaches the marker.
+          +        let (markers, marker) = AsyncStream<Void>.makeStream()
+          +        defer { marker.finish() }
+          +        s.work.async { DispatchQueue.main.async { marker.yield(()) } }
+          +        var iterator = markers.makeAsyncIterator()
+          +        guard await iterator.next() != nil else { throw CancellationError() }
+               }
+           
+          -    @MainActor @Test func clickRunsWhileTheCompanionIsStillFlying() async throws {
+          +    @MainActor @Test(.timeLimit(.minutes(1))) func clickRunsWhileTheCompanionIsStillFlying() async throws {
+                   let (s, overlay) = session()
+                   overlay.model.advance(pointer: .zero)
+          @@ -46,5 +49,5 @@ import Testing
+                   s.pump()
+                   // Main-queue contention can delay commandDone past the nominal landing time.
+          -        await drainDispatch(s)
+          +        try await drainDispatch(s)
+                   let first = try #require(done.first)
+                   #expect(first.out.ok && first.out.via == "dry-run")
+          @@ -55,5 +58,5 @@ import Testing
+                   // The landing (and its ripple) runs nothing a second time.
+                   land(overlay.model)
+          -        await drainDispatch(s)
+          +        try await drainDispatch(s)
+                   #expect(overlay.model.flight == nil)
+                   #expect(done.count == 1 && s.executor.postedCount == 0)
+          PATCH
+          test "$(git write-tree)" = ab4eebdc2a7b236f90476e2bd7b859c0989b2e0b
+      - name: Run Swift checks
         run: make ci-swift
+      - name: Withhold the marker and require a timeout failure
+        if: success() || failure()
+        timeout-minutes: 4
+        run: |
+          set -eo pipefail
+          test "$(git write-tree)" = ab4eebdc2a7b236f90476e2bd7b859c0989b2e0b
+          sed -i '' 's/s.work.async { DispatchQueue.main.async { marker.yield(()) } }/\/\/ Withhold the marker./' app/Tests/FreefallClientTests/FlightDispatchTests.swift
+          git diff --exit-code -- app/Tests/FreefallClientTests/FlightDispatchTests.swift && exit 1
+          if app/scripts/test.sh --filter clickRunsWhileTheCompanionIsStillFlying > "$RUNNER_TEMP/stall.log" 2>&1; then
+            echo "Stalled test unexpectedly passed"
+            exit 1
+          fi
+          tail -20 "$RUNNER_TEMP/stall.log"
+          grep -Ei 'time limit|time out|timed out' "$RUNNER_TEMP/stall.log"
