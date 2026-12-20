@@ -435,8 +435,7 @@ extension CommandParser {
             return tail.isEmpty ? ok(.focusElement(n: n)) : bad("focus #N takes no options")
         default:
             if tail.hasPrefix(":") { tail = String(tail.dropFirst()).trimmingCharacters(in: .whitespaces) }
-            let quoted = tail.count >= 2 && (tail.first == "\"" || tail.first == "'") && tail.last == tail.first
-            guard quoted else { return bad("type #N needs quoted text: type #N \"text\"") }
+            guard isQuoted(tail) else { return bad("type #N needs quoted text: type #N \"text\"") }
             let text = unquote(tail)
             if text.isEmpty { return bad("type needs text") }
             if text.count > maxTypeChars { return bad("type text longer than \(maxTypeChars) chars") }
