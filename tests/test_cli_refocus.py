@@ -1080,3 +1080,55 @@ def test_mac_app_name_reads_a_printable_display_name(monkeypatch, out, name):
     calls = fake_mac(monkeypatch, out)
     assert MacFrontApp().app_name(4242) == name
     assert calls == [[focus.LSAPPINFO, "info", "-only", "name", "#4242"]]
+
+
+@pytest.mark.parametrize(
+    ("during_prompt", "expected"),
+    [
+        ("terminal", [1001]),
+        ("refused", []),
+        ("declined", []),
+        ("sibling", []),
+        ("closed", []),
+        ("hidden", []),
+        ("reassigned", []),
+    ],
+)
+def test_confirmed_type_stays_with_original_window(monkeypatch, during_prompt, expected):
+    """A second document in the same process must never receive the line."""
+    no_wait(monkeypatch)
+    as_brain_host(monkeypatch, "windows")
+    api = FakeWinApi(obeys=during_prompt != "refused")
+    api.windows[1002] = (TARGET, True, False)
+    front = WinFrontApp(api)
+    prompts = []
+
+    async def confirm(cmd, verdict):
+        prompts.append(cmd.raw)
+        api.fg_hwnd = 1002 if during_prompt == "sibling" else 2001
+        if during_prompt == "closed":
+            del api.windows[1001]
+        elif during_prompt == "hidden":
+            api.windows[1001] = (TARGET, False, False)
+        elif during_prompt == "reassigned":
+            api.windows[1001] = (OTHER, True, False)
+        return during_prompt != "declined"
+
+    brain, gate, sink, _ = build(risk=4, confirm=confirm, platform="windows")
+    brain.table = None
+    brain.front_app = front
+    sent_to = []
+    execute = sink.execute
+
+    async def recording(cmd, frame):
+        sent_to.append(api.foreground_hwnd())
+        return await execute(cmd, frame)
+
+    sink.execute = recording
+    line = 'type "Merhaba from Freefall."'
+    dispatch(brain, line)
+    assert prompts == [line]
+    if during_prompt == "sibling":
+        assert sent_to in ([], [1001])  # refuse or restore the original window
+    else:
+        assert sent_to == expected
