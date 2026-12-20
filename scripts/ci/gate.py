@@ -18,6 +18,7 @@ import argparse
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -26,6 +27,31 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 
 # ---------------------------------------------------------------- pins
 PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?==([A-Za-z0-9.+!-]+)$")
+
+
+def audit_batches(lines: list[str]) -> list[list[str]]:
+    """pip-audit rejects duplicate names even for disjoint platform pins."""
+    batches: list[list[str]] = []
+    counts: dict[str, int] = {}
+    for line in lines:
+        name = re.sub(r"[-_.]+", "-", line.split("==")[0]).lower()
+        index = counts.get(name, 0)
+        if index == len(batches):
+            batches.append([])
+        batches[index].append(line)
+        counts[name] = index + 1
+    return batches
+
+
+def audit_pins(path: Path, tool: str) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        req = Path(tmp) / "requirements.txt"
+        for batch in audit_batches(path.read_text(encoding="utf-8").splitlines()):
+            req.write_text("\n".join(batch) + "\n", encoding="utf-8")
+            subprocess.run(
+                [tool, "--strict", "--progress-spinner", "off", "--no-deps", "--disable-pip", "-r", str(req)],
+                check=True,
+            )
 
 
 def pins(out: Path | None) -> list[str]:
@@ -187,12 +213,17 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("pins")
     p.add_argument("--out", type=Path)
+    p.add_argument("--audit-with", help="run pip-audit in batches on the pins written to --out")
     sub.add_parser("leaks")
     sub.add_parser("conflicts")
     sub.add_parser("workflows")
     args = ap.parse_args(argv)
     if args.cmd == "pins":
+        if args.audit_with and not args.out:
+            ap.error("--audit-with requires --out")
         problems = pins(args.out)
+        if not problems and args.audit_with:
+            audit_pins(args.out, args.audit_with)
     elif args.cmd == "leaks":
         problems = leaks()
     elif args.cmd == "conflicts":

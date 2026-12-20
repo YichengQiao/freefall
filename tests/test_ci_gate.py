@@ -93,6 +93,28 @@ def test_every_python_dependency_is_pinned_exactly(gate, tmp_path):
     assert lines and all("==" in line and ";" not in line for line in lines)
 
 
+def test_audit_keeps_every_platform_version_in_separate_batches(gate):
+    lines = ["Some_Pkg==1", "other==2", "some.pkg==3", "some-pkg==4", "Other==5"]
+    assert gate.audit_batches(lines) == [lines[:2], [lines[2], lines[4]], [lines[3]]]
+
+
+def test_second_audit_failure_still_fails_the_gate(gate, tmp_path, monkeypatch):
+    pins = tmp_path / "pins.txt"
+    pins.write_text("pkg==1\npkg==2\n", encoding="utf-8")
+    seen = []
+
+    def audit(args, *, check):
+        assert check and "--strict" in args
+        seen.append(Path(args[-1]).read_text(encoding="utf-8").strip())
+        if len(seen) == 2:
+            raise gate.subprocess.CalledProcessError(1, args)
+
+    monkeypatch.setattr(gate.subprocess, "run", audit)
+    with pytest.raises(gate.subprocess.CalledProcessError):
+        gate.audit_pins(pins, "pip-audit")
+    assert seen == ["pkg==1", "pkg==2"]
+
+
 def test_leak_patterns(gate):
     home = "/" + "Users/" + "someone/project"
     assert gate.MACHINE_PATH.search(home)
