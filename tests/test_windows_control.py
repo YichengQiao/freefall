@@ -108,6 +108,26 @@ def test_locked_temp_file_does_not_leave_a_live_windows_listener(tmp_path, monke
         asyncio.run(run())
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows readers block endpoint removal")
+def test_locked_published_endpoint_stops_the_real_listener(tmp_path):
+    async def run():
+        path = tmp_path / "control.json"
+        control = await server._start_windows_control(server.Hub(Config()), path)
+        listener = control.server
+        try:
+            assert listener.is_serving()
+            with path.open("rb"), pytest.raises(PermissionError) as error:
+                async with control:
+                    pass
+            assert error.value.winerror == 32
+            assert not listener.is_serving()
+        finally:
+            listener.close()
+            await listener.wait_closed()
+
+    asyncio.run(run())
+
+
 def test_bridge_reads_the_endpoint_or_falls_back(tmp_path):
     async def run():
         async def handler(reader, writer):
