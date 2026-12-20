@@ -1,3 +1,4 @@
+from contextlib import closing
 from io import BytesIO
 
 import pytest
@@ -46,14 +47,17 @@ def test_tripped_guard_ends_live_and_refuses_a_new_one():
 
     async def run():
         s = Session(Config(provider="fake:scripted", decider="local", grounder="", live_provider="fake:fixture"))
-        s.frame_guard = FrameGuard([[250, 150, 130, 130]], size=(400, 300))
-        await s.live_start()
-        assert s.live is not None
-        s.media(HEADER.pack(1, 0.0, 1) + jpeg(whole_screen))
-        await s.guard_refresh
-        ended = s.live is None
-        await s.live_start()
-        return ended, s.live, s.ring.newest(), s.last_error
+        try:
+            s.frame_guard = FrameGuard([[250, 150, 130, 130]], size=(400, 300))
+            await s.live_start()
+            assert s.live is not None
+            s.media(HEADER.pack(1, 0.0, 1) + jpeg(whole_screen))
+            await s.guard_refresh
+            ended = s.live is None
+            await s.live_start()
+            return ended, s.live, s.ring.newest(), s.last_error
+        finally:
+            await s.close()
 
     ended, live, newest, err = asyncio.run(run())
     assert ended and live is None and newest is None and "guard tripped" in err
@@ -98,13 +102,14 @@ def test_session_drops_guarded_frames_before_the_ring():
     from freefall.server.session import HEADER, Session
 
     s = Session(Config(provider="fake:scripted", decider="local"))
-    s.frame_guard = FrameGuard([[250, 150, 130, 130]])
-    s.media(HEADER.pack(1, 0.0, 1) + jpeg(app_only))
-    assert s.ring.newest().seq == 1
-    s.media(HEADER.pack(1, 0.0, 2) + jpeg(whole_screen))
-    s.media(HEADER.pack(1, 0.0, 3) + jpeg(app_only))
-    assert s.ring.newest().seq == 1  # the leaking frame and everything after it never stored
-    assert s.frame_guard.blocked == 2 and s.frame_guard.tripped
+    with closing(s.tasks):
+        s.frame_guard = FrameGuard([[250, 150, 130, 130]])
+        s.media(HEADER.pack(1, 0.0, 1) + jpeg(app_only))
+        assert s.ring.newest().seq == 1
+        s.media(HEADER.pack(1, 0.0, 2) + jpeg(whole_screen))
+        s.media(HEADER.pack(1, 0.0, 3) + jpeg(app_only))
+        assert s.ring.newest().seq == 1  # the leaking frame and everything after it never stored
+        assert s.frame_guard.blocked == 2 and s.frame_guard.tripped
 
 
 def test_other_apps_in_frame_fail():
