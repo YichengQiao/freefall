@@ -14,7 +14,7 @@ import asyncio
 import pytest
 
 from freefall import config
-from freefall.cli import build_parser
+from freefall.cli import _config_from_args, build_parser
 from freefall.config import INTERNAL_FIELDS, Config, ConfigError, load_config
 
 # The settings whose generated sample would fall outside their own range or
@@ -146,16 +146,19 @@ def test_the_range_error_names_where_to_look(tmp_path):
 def test_capture_backend_is_one_setting_three_ways(tmp_path, monkeypatch):
     # The flag used to be the only way, so the file and the environment could
     # not set it at all.
+    monkeypatch.delenv("FREEFALL_CAPTURE_BACKEND", raising=False)
     path = tmp_path / "freefall.toml"
     path.write_text('capture_backend = "mss"\n', encoding="utf-8")
-    assert load_config(path).capture_backend == "mss"
+    argv = ["run", "--text", "x", "--config", str(path)]
+    assert _config_from_args(build_parser().parse_args(argv)).capture_backend == "mss"
     monkeypatch.setenv("FREEFALL_CAPTURE_BACKEND", "sck")
-    assert load_config(path).capture_backend == "sck"  # the environment wins, as for every field
-    args = build_parser().parse_args(["run", "--text", "x", "--capture-backend", "mss"])
-    assert args.capture_backend == "mss"
+    assert _config_from_args(build_parser().parse_args(argv)).capture_backend == "sck"
+    args = build_parser().parse_args([*argv, "--capture-backend", "mss"])
+    assert _config_from_args(args).capture_backend == "mss"
 
 
-def test_the_flag_is_absent_unless_typed_so_the_file_speaks(tmp_path):
+def test_the_flag_is_absent_unless_typed_so_the_file_speaks(tmp_path, monkeypatch):
+    monkeypatch.delenv("FREEFALL_CAPTURE_BACKEND", raising=False)
     # default=None: without that, every run would override the file with "auto".
     args = build_parser().parse_args(["run", "--text", "x"])
     assert args.capture_backend is None
