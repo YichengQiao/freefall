@@ -1087,20 +1087,49 @@ def test_mac_app_name_reads_a_printable_display_name(monkeypatch, out, name):
     ("during_prompt", "expected"),
     [
         ("terminal", [1001]),
+        ("approved_click", [1002]),
         ("refused", []),
         ("declined", []),
         ("sibling", []),
+        ("before_restore", []),
+        ("during_restore", []),
+        ("after_restore", []),
         ("closed", []),
         ("hidden", []),
         ("reassigned", []),
     ],
 )
 def test_confirmed_type_stays_with_original_window(monkeypatch, during_prompt, expected):
-    """A second document in the same process must never receive the line."""
+    """Only a deliberate retarget may move the line to a sibling window."""
     no_wait(monkeypatch)
     as_brain_host(monkeypatch, "windows")
     api = FakeWinApi(obeys=during_prompt != "refused")
     api.windows[1002] = (TARGET, True, False)
+    if during_prompt == "before_restore":
+        # The prompt observes the terminal, then a second document comes forward.
+        def foreground():
+            hwnd = api.fg_hwnd
+            if hwnd == 2001:
+                api.fg_hwnd = 1002
+            return hwnd
+
+        api.foreground_hwnd = foreground
+    elif during_prompt == "during_restore":
+
+        def restore(hwnd):
+            api.fg_hwnd = 1002
+            return True
+
+        api.set_foreground = restore
+    elif during_prompt == "after_restore":
+        # Activation readback sees the requested HWND. The final check sees its sibling.
+        def readback():
+            hwnd = api.fg_hwnd
+            if api.activated and hwnd == 1001:
+                api.fg_hwnd = 1002
+            return hwnd
+
+        api.foreground_hwnd = readback
     front = WinFrontApp(api)
     prompts = []
 
@@ -1122,11 +1151,19 @@ def test_confirmed_type_stays_with_original_window(monkeypatch, during_prompt, e
     execute = sink.execute
 
     async def recording(cmd, frame):
-        sent_to.append(api.foreground_hwnd())
+        if cmd.verb == "click":
+            api.fg_hwnd = 1002
+        else:
+            sent_to.append(api.foreground_hwnd())
         return await execute(cmd, frame)
 
     sink.execute = recording
     line = 'type "Merhaba from Freefall."'
+    if during_prompt == "approved_click":
+        dispatch(brain, "click 10 10")
+        assert prompts == ["click 10 10"]
+        prompts.clear()
+        api.fg_hwnd = 2001
     dispatch(brain, line)
     assert prompts == [line]
     if during_prompt == "sibling":
