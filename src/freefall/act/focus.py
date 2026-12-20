@@ -264,18 +264,22 @@ class WinFrontApp:
         return self._api
 
     def front_pid(self) -> int | None:
+        return self.front_window()[0]
+
+    def front_window(self) -> tuple[int | None, int | None]:
+        """Take the PID and HWND from the same observation."""
         try:
             api = self._win()
             hwnd = int(api.foreground_hwnd() or 0)
             if hwnd <= 0:
-                return None
+                return None, None
             pid = int(api.window_pid(hwnd) or 0)
             if pid <= 0:
-                return None
+                return None, None
             self._last_hwnd[pid] = hwnd
-            return pid
+            return pid, hwnd
         except Exception:
-            return None
+            return None, None
 
     def _target_hwnd(self, api: Any, pid: int) -> int | None:
         remembered = self._last_hwnd.get(pid)
@@ -340,6 +344,13 @@ class WinFrontApp:
         stem = base[:-4] if base.lower().endswith(".exe") else base
         clean = "".join(ch for ch in stem if ch.isprintable())[:60].strip()
         return clean or None
+
+
+def front_identity(front: FrontApp) -> tuple[int | None, int | None]:
+    """Windows can distinguish documents within a single process."""
+    if isinstance(front, WinFrontApp):
+        return front.front_window()
+    return front.front_pid(), None
 
 
 def make_front_app() -> FrontApp | None:

@@ -20,7 +20,7 @@ from typing import Callable, TextIO, Protocol
 from ..console import pad, truncate
 from ..act.events import HeldState, OSEvent
 from ..act.executor import ExecResult, type_refusal
-from ..act.focus import FrontApp, bring_to_front
+from ..act.focus import FrontApp, bring_to_front, front_identity
 from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock
 from .. import draw
@@ -425,6 +425,7 @@ class Brain:
         # `_refocus_due` is set.
         self._refocus_due = False
         self._refocus_target: int | None = None
+        self._refocus_window: int | None = None
         self._answered_in: int | None = None
         # The target this line was refocused to; re-read right before the send.
         self._send_to: int | None = None
@@ -571,6 +572,7 @@ class Brain:
                 # one, so a keyboard line before it is refused (log only).
                 self._target_pending = False
                 self._refocus_target = None
+                self._refocus_window = None
                 self._log("refocus", line="", result="pending_cleared", reason=reason)
         self.interrupted.set()
         self._log("interrupt", reason=reason)
@@ -1143,9 +1145,9 @@ class Brain:
                 # last prompt in: then the terminal is still in front and
                 # the target recorded before stays. Not readable: no
                 # target, and the next keyboard line is refused.
-                front = await asyncio.to_thread(self.front_app.front_pid)
+                front, window = await asyncio.to_thread(front_identity, self.front_app)
                 if front is None or front != self._answered_in:
-                    self._refocus_target = front
+                    self._refocus_target, self._refocus_window = front, window
                     self._target_pending = False
             ok = await confirm(c, v)
         finally:
@@ -1198,6 +1200,7 @@ class Brain:
         finally:
             if not adopted:
                 self._refocus_target = None
+                self._refocus_window = None
                 self._target_pending = False
                 self._log("refocus", line=cmd.verb, result="adopt_target_dropped")
 
@@ -1266,8 +1269,8 @@ class Brain:
         target = self._send_to
         if target is None or self.front_app is None:
             return None
-        front = await asyncio.to_thread(self.front_app.front_pid)
-        if front == target:
+        front, window = await asyncio.to_thread(front_identity, self.front_app)
+        if front == target and window == self._refocus_window:
             return None
         self._refocus_due = True
         return self._refuse_keys(cmd, "moved_before_send")
@@ -1293,9 +1296,9 @@ class Brain:
             return
         if self._answered_in is None:
             return
-        front = await asyncio.to_thread(self._front_after_line)
+        front, window = await asyncio.to_thread(self._front_after_line)
         if front is None or front != self._answered_in:
-            self._refocus_target = front
+            self._refocus_target, self._refocus_window = front, window
             self._target_pending = False
             self._log("refocus", line=cmd.verb, result="retarget" if front is not None else "no_target")
         else:
@@ -1305,16 +1308,16 @@ class Brain:
             self._target_pending = True
             self._log("refocus", line=cmd.verb, result=result)
 
-    def _front_after_line(self) -> int | None:
+    def _front_after_line(self) -> tuple[int | None, int | None]:
         assert self.front_app is not None
-        front = None
+        front = window = None
         for i in range(max(1, round(RETARGET_WAIT_S / RETARGET_POLL_S))):
             if i:
                 time.sleep(RETARGET_POLL_S)
-            front = self.front_app.front_pid()
+            front, window = front_identity(self.front_app)
             if front is not None and front != self._answered_in:
-                return front
-        return front
+                return front, window
+        return front, window
 
     async def _dispatch(
         self,
