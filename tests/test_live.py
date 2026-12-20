@@ -240,9 +240,13 @@ def test_numbered_headings_do_not_prevent_counting_links():
     assert match_ax("2nd chapter link", headings + rows)[0] is rows[1]
 
 
-def test_an_ordinal_can_still_count_repeated_labels():
-    rows = [dict(role="AXLink", title="Download", x=20, y=20 * i, w=80, h=16) for i in range(8)]
-    assert match_ax("7th Download link", rows)[0] is rows[6]
+@pytest.mark.parametrize("roles", [("AXLink",), ("link",), ("AXLink", "link")])
+def test_an_ordinal_can_still_count_repeated_labels(roles):
+    rows = [dict(role=roles[i % len(roles)], title="Download", x=20, y=20 * i, w=80, h=16) for i in range(8)]
+    other = dict(rows[0], role="AXButton", y=110)
+    for target in ("7th Download link", "seventh Download link"):
+        assert match_ax(target, [other, *reversed(rows)])[0] is rows[6]
+        assert match_ax(target, [other, *rows[:6]]) is None
 
 
 def test_quoted_ordinal_rejects_a_missing_label_instead_of_counting():

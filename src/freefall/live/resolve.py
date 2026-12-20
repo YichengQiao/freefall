@@ -226,7 +226,7 @@ def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) ->
         s = s + 0.3 if role in roles else s * 0.5
     if role == "AXStaticText":
         s *= 0.8
-    elif role not in INTERACTIVE:
+    elif role not in INTERACTIVE and not (roles and role in roles):
         s *= 0.6
     if c.get("w", 1) <= 0 or c.get("h", 1) <= 0:
         s = 0.0
@@ -240,14 +240,10 @@ def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tup
     if named:
         toks = words(named[0])
     ordinal = next((ORDINALS[t] for t in toks if t in ORDINALS), None)
-    roles: set[str] | None = None
-    for t in toks:
-        if t in ROLE_WORDS:
-            roles = (roles or set()) | ROLE_WORDS[t]
+    # Count the requested role family even when a label separates the position and role.
+    role_words = NAMED_ROLES if named or ordinal is not None else ROLE_WORDS
+    roles = {role for t in toks for role in role_words.get(t, ())}
     content = [t for t in toks if t not in STOP and t not in ORDINALS and t not in ROLE_WORDS]
-    if named or (ordinal is not None and roles and not content):
-        # Count "7th link" using the same AX and short client roles as a named link.
-        roles = {role for t in toks for role in NAMED_ROLES.get(t, ())}
     if named:
         name = named[1]
         if not name:
@@ -270,7 +266,7 @@ def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tup
     # a text area among text boxes. Only infer a role for less specific
     # requests like "second result", where a heading can also say "results".
     matches = [c for s, c in scored if s >= best - 0.15]
-    if not roles or (not named and content):
+    if not roles:
         counts: dict[str, int] = {}
         for c in matches:
             counts[c.get("role", "")] = counts.get(c.get("role", ""), 0) + 1
