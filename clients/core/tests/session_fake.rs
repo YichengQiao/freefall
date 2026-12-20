@@ -712,6 +712,44 @@ fn windows_preview_plans_typing_during_pointer_motion_but_escape_twice_still_sto
 }
 
 #[test]
+fn preview_still_yields_to_windows_clicks_and_scrolls_and_to_linux_motion() {
+    use UserEventKind::{MouseDown, MouseMove, Scroll};
+
+    for (platform, after_motion) in [("windows", Some(MouseDown)), ("windows", Some(Scroll)), ("linux", None)] {
+        let (mut c, mut brain, h) = session(Mode::DryRun, false);
+        c.cfg.platform = Some(platform.into());
+        assert!(c.capture_once().unwrap());
+        brain.expect("media");
+        brain.expect(ev::FRAME_META);
+
+        let mut events = vec![];
+        for t in [1.0, 1.05, 1.1] {
+            events.push(UserEvent {
+                kind: MouseMove,
+                tag: 0,
+                t,
+            });
+        }
+        if let Some(kind) = after_motion {
+            events.push(UserEvent { kind, tag: 0, t: 1.15 });
+        }
+        c.set_user_monitor(monitor(vec![events]));
+        let typing = json!([{"cmd_id": "c1", "line": "type \"olá do freefall\"", "frame_seq": 1, "mode": "dry-run"}]);
+        brain.say(ev::COMMANDS, json!({"cmds": typing}));
+        c.pump(T).unwrap();
+
+        let nack = brain.expect(ev::INPUT_NACK);
+        assert_eq!(nack["scope"], "user-input");
+        assert_eq!(nack["cmd_ids"], json!(["c1"]));
+        let result = &brain.expect(ev::COMMAND_RESULTS)["results"][0];
+        assert_eq!(result["cmd_id"], "c1");
+        assert_eq!(result["ok"], false);
+        assert_eq!(result["error"], "bad_command: interrupted by the user");
+        assert!(h.posted.borrow().is_empty());
+    }
+}
+
+#[test]
 fn takeover_fires_while_a_batch_runs_and_the_rest_never_runs() {
     let (mut c, mut brain, h) = drive_session();
     // Nothing before c1; the user clicks before c2.
