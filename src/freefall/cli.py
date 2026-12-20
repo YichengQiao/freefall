@@ -338,6 +338,8 @@ def _local_server_status(r, url: str) -> str:
 
 
 async def _local_servers(cfg: Config, transport=None) -> list[tuple[str, str]]:
+    import asyncio
+
     import httpx
 
     # Loopback servers skip HTTP(S)_PROXY: a proxy cannot reach this Mac's localhost.
