@@ -195,7 +195,14 @@ def action_key(cmd: "Command") -> str:
     `click  10  20`, `CLICK 10 20`, `click 10 20 left` and `click \u0661\u0660 \u0662\u0660`
     (\\d matches any Unicode decimal digit) all parse to the same arguments.
     """
-    return f"{cmd.verb} {sorted((k, repr(v)) for k, v in cmd.args.items())!r}"
+    args = cmd.args
+    if cmd.verb == "el_type":
+        # Table and row numbers are local to a snapshot. The value changes as we type.
+        element = {k: v for k, v in args["element"].items() if k != "value"}
+        args = {"element": sorted(element.items()), "text": args["text"]}
+        if not any(element.get(k) for k in ("id", "title", "label", "placeholder")):
+            args["el"] = cmd.args["el"]
+    return f"{cmd.verb} {sorted((k, repr(v)) for k, v in args.items())!r}"
 
 
 def describe_command(cmd: "Command") -> str:
