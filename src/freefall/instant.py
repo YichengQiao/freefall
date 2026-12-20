@@ -319,11 +319,13 @@ def match(
         words = chord.replace("+", " ").split()
         if not words or len(words) > 5:
             return None
+        # Preserve word boundaries in the prefix too: "ctrl+f 4++" must not produce F4.
+        combo = "+".join(words)
         if chord.endswith("++"):
-            # parse_combo owns the trailing-"++" literal-plus; the word roundtrip would drop it
-            keys = parse_combo(chord)
-        else:
-            keys = parse_combo("+".join(words))
+            if not all(part.strip() for part in chord[:-2].split("+")):
+                return None
+            combo += "++"
+        keys = parse_combo(combo)
         if keys is None:
             return None
         return Intent("press", keys=tuple(keys))
@@ -374,9 +376,8 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
     if k == "repeat":
         return [f"scroll {x} {y} {_scaled(intent.dx, intent.scale)} {_scaled(intent.dy, intent.scale)}"]
     if k == "press":
-        # a trailing literal "+" key spells "++" so the line parser reads the chord back
-        head = list(intent.keys[:-1])
-        combo = "+".join(head) + "++" if intent.keys[-1] == "+" else "+".join(head + [intent.keys[-1]])
+        # Joining ("cmd", "+") already gives "cmd++". A single "+" needs its name.
+        combo = "plus" if intent.keys == ("+",) else "+".join(intent.keys)
         return ["press " + combo]
     if k == "type":
         return ["type " + quote(intent.text)]
