@@ -194,7 +194,7 @@ def other_copies() -> list[Path]:
 
 def python_supported() -> bool:
     """The versions the extra's pins have wheels for (pyproject.toml)."""
-    return (3, 12) <= sys.version_info[:2] < (3, 14)
+    return (3, 12) <= sys.version_info[:2] < (3, 14) or (sys.platform == "win32" and sys.version_info[:2] == (3, 14))
 
 
 def runtime_available() -> bool:
