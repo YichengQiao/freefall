@@ -36,18 +36,11 @@ pub struct Args {
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
-    parse_options(args, None)
+    parse_options(args, &[])
 }
 
-/// A client-only operation runs by itself. Its name is still valid as an option value.
-pub fn parse_with_local(args: &[String], local: &str) -> Result<Option<Args>, String> {
-    if matches!(args, [arg] if arg == local) {
-        return Ok(None);
-    }
-    parse_options(args, Some(local)).map(Some)
-}
-
-fn parse_options(args: &[String], local: Option<&str>) -> Result<Args, String> {
+/// Reject local operations mixed with session flags, but allow their names as values.
+pub fn parse_options(args: &[String], local: &[&str]) -> Result<Args, String> {
     let mut a = Args {
         brain: DEFAULT_BRAIN_URL.into(),
         text: None,
@@ -69,7 +62,7 @@ fn parse_options(args: &[String], local: Option<&str>) -> Result<Args, String> {
             "--fake" => a.fake = true,
             "--yes" => a.yes = true,
             "--help" | "-h" => return Err(USAGE.into()),
-            other if Some(other) == local => return Err(format!("use {other} on its own")),
+            other if local.contains(&other) => return Err(format!("use {other} on its own")),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
