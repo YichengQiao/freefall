@@ -249,6 +249,14 @@ def test_an_ordinal_can_still_count_repeated_labels(roles):
         assert match_ax(target, [other, *rows[:6]]) is None
 
 
+def test_counting_download_links_ignores_an_unrelated_windows_automation_id():
+    rows = [dict(role="link", title="Download", x=10, y=20 * i, w=100, h=16) for i in range(9)]
+    rows[3].update(title="Cancel", id="Download")
+    assert match_ax("7th Download link", rows)[0] is rows[7]
+    assert match_ax("seventh Download link", rows[:7]) is None
+    assert match_ax("7th link", rows)[0] is rows[6]
+
+
 def test_quoted_ordinal_rejects_a_missing_label_instead_of_counting():
     rows = [dict(role="AXLink", title="9th Avenue", x=20, y=i * 20, w=80, h=16) for i in range(8)]
     assert match_ax('"7th Avenue" link', rows) is None

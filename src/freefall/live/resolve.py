@@ -212,8 +212,8 @@ def describe(c: dict) -> str:
     return f"{c.get('role', '')} '{name}'".strip()
 
 
-def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) -> float:
-    cw = set(words(candidate_text(c)))
+def score_candidate(target_words: list[str], roles: set[str] | None, c: dict, *, labels_only: bool = False) -> float:
+    cw = set(words(" ".join(_control_labels(c)) if labels_only else candidate_text(c)))
     if not target_words:
         s = 0.6 if roles else 0.0
     else:
@@ -250,7 +250,9 @@ def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tup
             return None  # Missing label attributes also normalize to the empty string.
         candidates = [c for c in candidates if (not roles or c.get("role") in roles) and name in _control_labels(c)]
         content.extend(words(name))
-    scored = [(score_candidate(content, roles, c), c) for c in candidates]
+    # An internal automation ID must not add a row to "7th Download link".
+    labels_only = ordinal is not None and bool(roles and content)
+    scored = [(score_candidate(content, roles, c, labels_only=labels_only), c) for c in candidates]
     scored = [(s, c) for s, c in scored if s > 0]
     if not scored:
         return None
