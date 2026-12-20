@@ -30,13 +30,16 @@ import Testing
 
     /// Follow the click through the serial executor and its main-queue completion.
     /// A click deferred until landing would miss this marker: no frames advance.
-    @MainActor func drainDispatch(_ s: ClientSession) async {
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            s.work.async { DispatchQueue.main.async { done.resume() } }
-        }
+    @MainActor func drainDispatch(_ s: ClientSession) async throws {
+        // The test timeout cancels the wait even if the executor never reaches the marker.
+        let (markers, marker) = AsyncStream<Void>.makeStream()
+        defer { marker.finish() }
+        s.work.async { DispatchQueue.main.async { marker.yield(()) } }
+        var iterator = markers.makeAsyncIterator()
+        guard await iterator.next() != nil else { throw CancellationError() }
     }
 
-    @MainActor @Test func clickRunsWhileTheCompanionIsStillFlying() async throws {
+    @MainActor @Test(.timeLimit(.minutes(1))) func clickRunsWhileTheCompanionIsStillFlying() async throws {
         let (s, overlay) = session()
         overlay.model.advance(pointer: .zero)
         var done: [(out: ExecOutcome, flying: Bool)] = []
@@ -45,7 +48,7 @@ import Testing
         s.queue = [WireCommand(cmdID: "c1", line: "click 900 500", frameSeq: 1, mode: "dry-run")]
         s.pump()
         // Main-queue contention can delay commandDone past the nominal landing time.
-        await drainDispatch(s)
+        try await drainDispatch(s)
         let first = try #require(done.first)
         #expect(first.out.ok && first.out.via == "dry-run")
         #expect(first.flying || Theme.Motion.reduce)
@@ -54,7 +57,7 @@ import Testing
 
         // The landing (and its ripple) runs nothing a second time.
         land(overlay.model)
-        await drainDispatch(s)
+        try await drainDispatch(s)
         #expect(overlay.model.flight == nil)
         #expect(done.count == 1 && s.executor.postedCount == 0)
     }
