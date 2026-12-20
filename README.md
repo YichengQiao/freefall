@@ -457,6 +457,8 @@ Details for other products as of December 2026.
 
 ## Command grammar
 
+Write function keys as one token. `press ctrl + F4` is valid. Freefall rejects `press ctrl+f 4` to avoid turning a stray number into a different shortcut.
+
 ```
 move X Y            click X Y [left|right|middle] [xN]     double X Y
 drag X1 Y1 X2 Y2    scroll X Y DX DY                        type "text"
@@ -471,8 +473,6 @@ open "https://example.com"   open "mailto:hello@example.com"  (Mac app, web page
 point X Y ["label"] | point #N ["label"]                     (Guide mode: show, never act)
 circle X Y R        arrow X1 Y1 X2 Y2   highlight X Y W H    clear   (ink on the overlay)
 ```
-
-Write function keys as one token. `press ctrl + F4` is valid. Freefall rejects `press ctrl+f 4` to avoid turning a stray number into a different shortcut.
 
 **Instant commands.** These requests skip the model: the brain matches them first and sends the lines above through the same safety gate and mode.
 
