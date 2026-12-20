@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -69,6 +69,43 @@ def test_locked_temporary_file_still_closes_the_listener_on_startup_failure(tmp_
         asyncio.run(server._start_windows_control(server.Hub(Config()), tmp_path / "control.json"))
     listener.close.assert_called_once_with()
     listener.wait_closed.assert_awaited_once_with()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="An open reader prevents replacement and unlink on Windows")
+def test_locked_temp_file_does_not_leave_a_live_windows_listener(tmp_path, monkeypatch):
+    endpoint = tmp_path / "control.json"
+    endpoint.write_bytes(b"previous endpoint")
+    start_server = asyncio.start_server
+    replace = server.os.replace
+    listener = None
+
+    async def capture_listener(*args, **kwargs):
+        nonlocal listener
+        listener = await start_server(*args, **kwargs)
+        return listener
+
+    with ExitStack() as readers:
+
+        def publish(source, destination):
+            if destination == endpoint:
+                readers.enter_context(source.open("rb"))
+            replace(source, destination)
+
+        async def run():
+            monkeypatch.setattr(asyncio, "start_server", capture_listener)
+            monkeypatch.setattr(server.os, "replace", publish)
+            try:
+                with pytest.raises(PermissionError) as error:
+                    await server._start_windows_control(server.Hub(Config()), endpoint)
+                assert error.value.winerror == 32
+                assert endpoint.read_bytes() == b"previous endpoint"
+                assert listener is not None and not listener.is_serving()
+            finally:
+                if listener is not None:
+                    listener.close()
+                    await listener.wait_closed()
+
+        asyncio.run(run())
 
 
 def test_bridge_reads_the_endpoint_or_falls_back(tmp_path):
