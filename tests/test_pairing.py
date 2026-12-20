@@ -118,6 +118,23 @@ def test_pairing_refuses_public_or_unspecified_bind_hosts():
     asyncio.run(run())
 
 
+def test_pairing_countdown_tracks_remaining_time_and_refresh():
+    async def run():
+        now = 100.0
+        svc = await service(now=lambda: now)
+        try:
+            now += 120
+            assert svc.info["expires_in"] == 480
+            now += 481
+            assert svc.info["expires_in"] == 0
+            svc.new_pairing()
+            assert svc.info["expires_in"] == 600
+        finally:
+            await svc.stop()
+
+    asyncio.run(run())
+
+
 def test_one_time_pairing_authentication_and_immediate_revocation():
     async def run():
         link = FakeLink()
