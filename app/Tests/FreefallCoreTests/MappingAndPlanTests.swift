@@ -106,6 +106,21 @@ import Testing
         }
     }
 
+    @Test func oversizedGraphemeFlushesBeforeASurrogatePair() throws {
+        // Five joined emoji take 15 units. The next emoji, variation selector
+        // and joiner leave just one unit for a final two-unit scalar.
+        let prefix = String(repeating: "😀\u{200D}", count: 5) + "😀\u{FE0F}\u{200D}"
+        let text = prefix + "😀"
+        #expect(text.count == 1)
+        #expect(prefix.utf16.count == 19)
+        var held = HeldState()
+        let events = try EventPlanner.plan(.type(text: text), mapping: nil, held: &held)
+        let chunks = events.compactMap(\.text)
+        #expect(chunks.count == events.count)
+        #expect(chunks.map { $0.utf16.count } == [19, 2])
+        #expect(Array(chunks.joined().utf16) == Array(text.utf16))
+    }
+
     @Test func fittingGraphemesMoveIntactToTheNextEvent() throws {
         let prefix = String(repeating: "x", count: 19)
         for suffix in ["e\u{0301}", "\r\n", "👩‍💻"] {
