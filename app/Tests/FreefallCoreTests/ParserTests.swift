@@ -8,6 +8,19 @@ import Testing
         return nil
     }
 
+    @Test func quotedTextKeepsMarksNextToDelimitersAndEscapes() throws {
+        for mark in ["\u{0301}", "\u{FE0F}", "\u{200D}"] {
+            for delimiter in ["\"", "'"] {
+                let text = mark + "a"
+                let parsed = try #require(cmd("type " + delimiter + text + delimiter))
+                #expect(parsed == .type(text: text))
+                #expect(cmd("Type " + delimiter + text + delimiter) == parsed)
+            }
+            #expect(cmd("type \"x\\n\(mark)y\"") == .type(text: "x\n\(mark)y"))
+            #expect(cmd("type \"x\\\"\(mark)y\"") == .type(text: "x\"\(mark)y"))
+        }
+    }
+
     @Test func numericBounds() {
         #expect(rejected("wait " + String(repeating: "9", count: 500)) != nil)
         #expect(rejected("scroll 0 0 0 2147483648") != nil)
