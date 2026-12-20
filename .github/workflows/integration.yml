@@ -1,7 +1,6 @@
 name: Swift queue marker and timeout
 on:
-  push:
-    branches: [codex/mac-queue-timeout-106]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
