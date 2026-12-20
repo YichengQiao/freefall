@@ -687,7 +687,8 @@ final class AppState: ObservableObject {
 
     /// Whether the one-time QR/link is still valid at `now`.
     func pairingCodeValid(at now: Date = Date()) -> Bool {
-        pairingOn && pairingURL != nil && (pairingExpiresAt.map { $0 > now } ?? false)
+        guard pairingOn, pairingURL != nil, let seconds = pairingExpiresIn, seconds > 0 else { return false }
+        return pairingExpiresAt.map { $0 > now } ?? false
     }
 
     /// Rotate the one-time code without turning phone access off or losing paired devices.

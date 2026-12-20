@@ -63,3 +63,21 @@ private final class MemoryDefaults: UserDefaults {
     #expect(!StatusIcon.image(running: false, phone: true).isTemplate)
     #expect(!StatusIcon.image(running: true, phone: true).isTemplate)
 }
+
+@MainActor
+@Test func usedPairingCodeStaysHiddenBetweenTimelineTicks() {
+    let state = AppState(store: MemoryDefaults())
+    let phone = PairingDevice(id: "d1", name: "Phone")
+    let url = "http://127.0.0.1:5000/pair#example"
+    state.applyPairing(PairingUpdated(on: true, pair_url: url, expires_in: 600))
+    let previousTick = Date().addingTimeInterval(-0.5)
+    #expect(state.pairingCodeValid(at: previousTick))
+
+    // The device update can arrive between two one-second TimelineView ticks.
+    state.applyPairing(PairingUpdated(on: true, pair_url: url, expires_in: 0, devices: [phone]))
+    #expect(!state.pairingCodeValid(at: previousTick))
+    #expect(state.pairingOn && state.pairingDevices == [phone])
+
+    state.applyPairing(PairingUpdated(on: true, pair_url: url + "-new", expires_in: 600, devices: [phone]))
+    #expect(state.pairingCodeValid() && state.pairingDevices == [phone])
+}
