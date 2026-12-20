@@ -9,6 +9,7 @@ and release jobs provide a host Python of the same minor version for pip.
 These checks read the files only; the MSI itself is built on Windows in CI.
 """
 
+import compileall
 import re
 import sys
 from pathlib import Path
@@ -147,3 +148,16 @@ def test_markers_are_evaluated_strictly(dmg):
     assert dmg._for_platform(both, "win32", "3.13") and not dmg._for_platform(both, "win32", "3.14")
     with pytest.raises(SystemExit, match="unsupported marker"):
         dmg._for_platform("x==1; platform_machine == 'arm64'", "darwin", "3.13")
+
+
+def test_onnx_tools_skip_bytecode_but_inference_still_compiles(tmp_path):
+    match = re.search(r"\$SkipBytecode = '([^']+)'", SCRIPT)
+    assert match and "-x $SkipBytecode" in SCRIPT
+    tools = tmp_path / "onnxruntime/tools/ort_format_model/ort_flatbuffers_py/fbs"
+    inference = tmp_path / "onnxruntime/capi"
+    for folder in (tools, inference):
+        folder.mkdir(parents=True)
+        (folder / "example.py").write_text("value = 1")
+    assert compileall.compile_dir(str(tmp_path), rx=re.compile(match.group(1)), quiet=1)
+    assert not (tools / "__pycache__").exists()
+    assert (inference / "__pycache__").is_dir()
