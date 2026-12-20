@@ -19,46 +19,9 @@ jobs:
           set -eo pipefail
           sw_vers
           swift --version
-          git apply --index - <<'PATCH'
-          diff --git a/app/Tests/FreefallClientTests/FlightDispatchTests.swift b/app/Tests/FreefallClientTests/FlightDispatchTests.swift
-          index a7a6192..30380de 100644
-          --- a/app/Tests/FreefallClientTests/FlightDispatchTests.swift
-          +++ b/app/Tests/FreefallClientTests/FlightDispatchTests.swift
-          @@ -31,11 +31,14 @@ import Testing
-               /// Follow the click through the serial executor and its main-queue completion.
-               /// A click deferred until landing would miss this marker: no frames advance.
-          -    @MainActor func drainDispatch(_ s: ClientSession) async {
-          -        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-          -            s.work.async { DispatchQueue.main.async { done.resume() } }
-          -        }
-          +    @MainActor func drainDispatch(_ s: ClientSession) async throws {
-          +        // The test timeout cancels the wait even if the executor never reaches the marker.
-          +        let (markers, marker) = AsyncStream<Void>.makeStream()
-          +        defer { marker.finish() }
-          +        s.work.async { DispatchQueue.main.async { marker.yield(()) } }
-          +        var iterator = markers.makeAsyncIterator()
-          +        guard await iterator.next() != nil else { throw CancellationError() }
-               }
-           
-          -    @MainActor @Test func clickRunsWhileTheCompanionIsStillFlying() async throws {
-          +    @MainActor @Test(.timeLimit(.minutes(1))) func clickRunsWhileTheCompanionIsStillFlying() async throws {
-                   let (s, overlay) = session()
-                   overlay.model.advance(pointer: .zero)
-          @@ -46,5 +49,5 @@ import Testing
-                   s.pump()
-                   // Main-queue contention can delay commandDone past the nominal landing time.
-          -        await drainDispatch(s)
-          +        try await drainDispatch(s)
-                   let first = try #require(done.first)
-                   #expect(first.out.ok && first.out.via == "dry-run")
-          @@ -55,5 +58,5 @@ import Testing
-                   // The landing (and its ripple) runs nothing a second time.
-                   land(overlay.model)
-          -        await drainDispatch(s)
-          +        try await drainDispatch(s)
-                   #expect(overlay.model.flight == nil)
-                   #expect(done.count == 1 && s.executor.postedCount == 0)
-          PATCH
+          git fetch --no-tags https://github.com/YichengQiao/freefall.git "$GITHUB_SHA"
+          git show "$GITHUB_SHA:FlightDispatchTests.swift" > app/Tests/FreefallClientTests/FlightDispatchTests.swift
+          git add app/Tests/FreefallClientTests/FlightDispatchTests.swift
           test "$(git write-tree)" = ab4eebdc2a7b236f90476e2bd7b859c0989b2e0b
       - name: Run Swift checks
         run: make ci-swift
