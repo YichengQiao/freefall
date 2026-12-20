@@ -950,8 +950,7 @@ def test_win_front_app_fails_closed_when_activation_refused_and_cli_never_types_
         api.fg_hwnd = 2001
         return True
 
-    brain, gate, sink, ks = build(risk=4, confirm=confirm)
-    gate.platform = "windows"
+    brain, gate, sink, ks = build(risk=4, confirm=confirm, platform="windows")
     brain.front_app = front
     sent_front: list[int | None] = []
     execute = sink.execute
@@ -973,8 +972,7 @@ def test_win_front_app_fails_closed_when_activation_refused_and_cli_never_types_
         api_refused.fg_hwnd = 2001
         return True
 
-    brain2, gate2, sink2, ks2 = build(risk=4, confirm=confirm_refused)
-    gate2.platform = "windows"
+    brain2, gate2, sink2, ks2 = build(risk=4, confirm=confirm_refused, platform="windows")
     brain2.front_app = front_refused
     sent2: list[int | None] = []
     exec2 = sink2.execute
