@@ -6,6 +6,12 @@ use std::process::Command;
 fn invalid_display_choices_do_not_start_a_session() {
     for (args, reason) in [
         (&["--fake", "--list-displays"][..], "on its own"),
+        (&["--list-displays", "--fake"], "on its own"),
+        // A literal request must reach display validation without listing real monitors.
+        (
+            &["--fake", "--text", "--list-displays", "--display", "2"],
+            "only display 1",
+        ),
         (&["--fake", "--display", "2"], "only display 1"),
         (
             &["--fake", "--display", "1", "--private", "Editor"],

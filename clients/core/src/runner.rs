@@ -36,7 +36,7 @@ pub struct Args {
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
-    let (args, display) = parse_args_with_display(args)?;
+    let (args, display) = parse_options(args, false)?;
     if display.is_some() {
         return Err("--display requires the Windows client".into());
     }
@@ -46,6 +46,10 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
 /// Clients that can restrict full-screen capture to one monitor opt in here.
 /// Keep the selection separate from the shared session arguments.
 pub fn parse_args_with_display(args: &[String]) -> Result<(Args, Option<u32>), String> {
+    parse_options(args, true)
+}
+
+fn parse_options(args: &[String], display_client: bool) -> Result<(Args, Option<u32>), String> {
     let mut display = None;
     let mut a = Args {
         brain: DEFAULT_BRAIN_URL.into(),
@@ -69,6 +73,7 @@ pub fn parse_args_with_display(args: &[String]) -> Result<(Args, Option<u32>), S
             "--text" => a.text = Some(value()?),
             "--mode" => a.mode = Mode::parse(&value()?).ok_or("mode is dry-run, background, guide or drive")?,
             "--private" => a.private = Some(value()?),
+            "--list-displays" if display_client => return Err("use --list-displays on its own".into()),
             "--display" => {
                 if display.is_some() {
                     return Err("choose only one --display".into());
@@ -399,6 +404,22 @@ fn wait_for_task<T: Transport>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_displays_is_literal_in_value_position() {
+        let (a, display) =
+            parse_args_with_display(&s(&["--text", "--list-displays", "--fake", "--display", "1"])).unwrap();
+        assert!(a.fake);
+        assert_eq!(a.text.as_deref(), Some("--list-displays"));
+        assert_eq!(display, Some(1));
+        let (a, _) = parse_args_with_display(&s(&["--private", "--list-displays"])).unwrap();
+        assert_eq!(a.private.as_deref(), Some("--list-displays"));
+        assert!(
+            parse_args(&s(&["--list-displays"]))
+                .unwrap_err()
+                .contains("unknown argument")
+        );
+    }
 
     #[test]
     fn log_lines_prefix_each_line_and_count_repeats() {

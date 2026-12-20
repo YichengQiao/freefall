@@ -67,11 +67,7 @@ fn disclosure_on(a: &Args, display: Option<u32>) -> String {
 /// Windows backends (Windows only).
 pub fn main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|arg| arg == "--list-displays") {
-        if args.len() != 1 {
-            eprintln!("use --list-displays on its own");
-            return 2;
-        }
+    if matches!(args.as_slice(), [arg] if arg == "--list-displays") {
         return runner::exit_code(list_displays());
     }
     let (a, display) = match runner::parse_args_with_display(&args) {
