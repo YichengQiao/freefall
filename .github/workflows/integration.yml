@@ -1,7 +1,7 @@
-name: macOS Python coverage and everyday requests
+name: macOS missing planner model
 on:
   push:
-    branches: [codex/macos-bench-2085]
+    branches: [codex/mac-missing-model-101]
 permissions:
   contents: read
 jobs:
@@ -14,20 +14,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: YichengQiao/freefall
-          ref: ab4318ec954e5c758a1052cd24d7e90406eebf43
+          ref: 43433e31cf94c780620b8e8239ad4b9787a989df
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
-      - name: Run the repository Python gate
+      - name: Test planner requests and provider configuration
         run: |
           set -eu
           sw_vers
           uname -m
           python -V
-          test "$(git rev-parse HEAD)" = "ab4318ec954e5c758a1052cd24d7e90406eebf43"
-          make ci-python
-      - name: Report the benchmark scores separately
-        if: "!cancelled()"
-        run: |
-          .venv/bin/python -m pytest -q -s tests/bench/everyday_requests
+          test "$(git rev-parse HEAD)" = "43433e31cf94c780620b8e8239ad4b9787a989df"
+          make venv
+          .venv/bin/python -m pytest -o addopts= -q -rs tests/test_server.py tests/test_app_provider.py tests/test_firstrun.py tests/test_missing_key*.py tests/test_protocol_spec.py tests/test_provider*.py
+      - name: Test shared CLI refusal handling
+        run: cargo test --manifest-path clients/Cargo.toml --locked -p freefall-client-core
