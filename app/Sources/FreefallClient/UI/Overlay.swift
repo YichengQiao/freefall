@@ -120,7 +120,11 @@ struct OverlayRootView: View {
                         .allowsHitTesting(false)
                 }
                 // Pill: centred on the body centre, its centre 22 pt + half height below it.
+                // Setting accessibilityHidden(false) on the root also exposes hidden captions and glyphs.
                 PillContent(model: model, time: pose.time)
+                    .accessibilityHidden(model.confirm == nil && !exposesStatusPill(
+                        tip: tip, size: size, visible: model.visible, idle: model.state == .idle, label: model.labelText
+                    ))
                     .background(GeometryReader { g in
                         Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
                     })
@@ -133,9 +137,6 @@ struct OverlayRootView: View {
         .onPreferenceChange(PillFrameKey.self) { r in
             model.pillRect = r.isNull ? nil : r.offsetBy(dx: origin.x, dy: origin.y)
         }
-        .accessibilityHidden(model.confirm == nil && !exposesStatusPill(
-            tip: tip, size: size, visible: model.visible, idle: model.state == .idle, label: model.labelText
-        ))
     }
 }
 
