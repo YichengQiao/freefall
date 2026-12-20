@@ -751,6 +751,43 @@ mod tests {
     }
 
     #[test]
+    fn missing_values_cannot_swallow_client_flags() {
+        // A newly advertised flag must not silently become the preceding option's value.
+        let flags = USAGE.split([' ', '[', ']']).filter(|word| word.starts_with("--"));
+        for flag in flags.chain(["--help", "-h"]) {
+            for option in ["--text", "--private", "--brain", "--mode", "--seconds"] {
+                assert_eq!(parse_args(&s(&[option, flag])), Err(format!("{option} needs a value")));
+            }
+        }
+    }
+
+    #[test]
+    fn blank_option_values_are_rejected_without_trimming_valid_text() {
+        for blank in ["", " \t "] {
+            for option in ["--private", "--brain", "--mode", "--seconds"] {
+                let args = s(&["--fake", "--text", "hi", option, blank]);
+                assert_eq!(parse_args(&args), Err(format!("{option} needs a value")));
+            }
+            let args = s(&["--mode", "background", "--private", blank]);
+            assert_eq!(parse_args(&args), Err("--private needs a value".into()));
+            let args = s(&["--text", blank, "--text", "later"]);
+            assert_eq!(parse_args(&args), Err("--text needs a non-empty request".into()));
+        }
+        let args = parse_args(&s(&["--fake", "--private", "My Editor", "--text", "  hello  "])).unwrap();
+        assert_eq!(args.private.as_deref(), Some("My Editor"));
+        assert_eq!(args.text.as_deref(), Some("  hello  "));
+    }
+
+    #[test]
+    fn flags_inside_request_text_are_literal() {
+        for text in ["-1", "--example", "explain --fake"] {
+            let args = parse_args(&s(&["--text", text, "--fake"])).unwrap();
+            assert!(args.fake);
+            assert_eq!(args.text.as_deref(), Some(text));
+        }
+    }
+
+    #[test]
     fn dry_run_is_the_default_and_drive_is_refused() {
         let a = parse_args(&s(&["--fake", "--text", "hi"])).unwrap();
         assert_eq!(

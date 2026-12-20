@@ -378,6 +378,21 @@ mod tests {
     }
 
     #[test]
+    fn max_width_cannot_join_an_option_to_a_later_value() {
+        for (flag, later) in [
+            ("--text", "hi"),
+            ("--private", "gedit"),
+            ("--brain", "ws://127.0.0.1:8765/v1/session"),
+            ("--mode", "dry-run"),
+            ("--seconds", "10"),
+        ] {
+            let args = s(&["--fake", flag, "--max-width", "960", later]);
+            let parsed = take_max_width(args).and_then(|(rest, _)| runner::parse_args(&rest));
+            assert_eq!(parsed, Err(format!("{flag} needs a value")));
+        }
+    }
+
+    #[test]
     fn max_width_is_taken_out_before_the_shared_parser() {
         // public #1225: a slow local model answers with smaller screenshots.
         let (rest, width) = take_max_width(s(&["--mode", "guide", "--max-width", "1280", "--text", "hi"])).unwrap();
@@ -401,6 +416,12 @@ mod tests {
         ] {
             assert!(take_max_width(s(bad)).is_err(), "{bad:?}");
         }
+        let (rest, width) =
+            take_max_width(s(&["--fake", "--max-width", "960", "--text", "explain --max-width"])).unwrap();
+        assert_eq!(width, Some(960));
+        let parsed = runner::parse_args(&rest).unwrap();
+        assert!(parsed.fake);
+        assert_eq!(parsed.text.as_deref(), Some("explain --max-width"));
         assert!(MAX_WIDTH_USAGE.contains("--max-width"));
     }
 
