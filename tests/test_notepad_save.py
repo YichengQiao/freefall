@@ -61,7 +61,12 @@ def test_use_the_actual_filename_editor_and_confirm_value_before_clicking(tmp_pa
     assert "not confirmed" in save.prompt(picker)
     assert save.bind(press(4, picker), picker) is None
     updated = dict(name, value=str(check.path))
-    picker = table(4, row, updated, dict(updated), button, dict(button))
+    # Two UIA roots may disagree while the filename is updating.
+    for seq, (left, right) in enumerate(((updated, name), (name, updated)), 4):
+        conflict = table(seq, row, left, right, button, dict(button))
+        assert "not confirmed" in save.prompt(conflict)
+        assert save.bind(press(4, conflict), conflict) is None
+    picker = table(6, row, updated, dict(updated), button, dict(button))
     assert "press #4" in save.prompt(picker)
     click = save.bind(press(4, picker), picker)
     assert click.verb == "click"

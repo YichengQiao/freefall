@@ -43,7 +43,9 @@ def _number(table: ElementTable, step: _Step) -> int | None:
             continue
         if element["role"] == step.role and _name(element) in step.names and element.get("enabled") is not False:
             rect = tuple(element[k] for k in ("x", "y", "w", "h"))
-            hits.setdefault(rect, number)
+            first = hits.setdefault(rect, number)
+            if step == _STEPS[3] and table.elements[first].get("value") != element.get("value"):
+                return None
     return next(iter(hits.values())) if len(hits) == 1 else None
 
 
