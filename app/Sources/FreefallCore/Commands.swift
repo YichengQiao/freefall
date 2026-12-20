@@ -405,7 +405,7 @@ extension CommandParser {
         var tail = raw.trimmingCharacters(in: .whitespaces)
         if tail.hasPrefix(":") { tail = String(tail.dropFirst()).trimmingCharacters(in: .whitespaces) }
         if tail.isEmpty { return "" }
-        guard tail.count >= 2, let f = tail.first, f == "\"" || f == "'", tail.last == f else { return nil }
+        guard isQuoted(tail) else { return nil }
         let text = unquote(tail).split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         guard text.count <= maxLabelChars, !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
         else { return nil }
