@@ -850,7 +850,8 @@ class LiveAgent:
                 # no task was ever created for it. Queue it behind the job
                 # instead. A busy Live act batch is short and stays a refusal.
                 job = getattr(s, "job", None)
-                if not (job is not None and not job.done() and not getattr(s, "acting", False)):
+                # Stop has already cancelled queued tools. Do not add a watcher during cleanup.
+                if job is None or job.done() or getattr(s, "acting", False) or getattr(s, "stopping", False):
                     return {"ok": False, "error": str(exc)}
                 watcher = asyncio.create_task(self._queued_delegate(text.strip()))
                 self.tasks.add(watcher)

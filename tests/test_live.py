@@ -1008,6 +1008,44 @@ def test_delegate_while_a_planner_job_runs_is_queued_not_dropped():
     asyncio.run(run())
 
 
+def test_live_does_not_queue_a_delegate_while_stop_is_draining_the_job():
+    async def run():
+        s, _ = local_session()
+        sent, cancelling, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def emit(kind, **data):
+            if kind == "computer.commands":
+                sent.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelling.set()
+                    await release.wait()
+
+        s.local, s.emit = False, emit
+        await s.live_start()
+        try:
+            async with asyncio.timeout(3):
+                await s.start("scroll down")
+                await sent.wait()
+                job = s.job
+                stop = asyncio.create_task(s.stop())
+                await cancelling.wait()
+                # Stop has already cancelled the existing Live tools, but the job is still busy.
+                assert s.stopping and not job.done()
+                reply = await s.live.tool_task("delegate", "scroll up")
+                release.set()
+                await stop
+                assert not reply["ok"] and "busy" in reply["error"], reply
+                assert s.job is job and job.cancelled() and not s.pending
+                s.idle()
+        finally:
+            release.set()
+            await s.close()
+
+    asyncio.run(run())
+
+
 def test_delegate_fragment_uses_the_full_heard_sentence_and_url():
     """A clipped delegation tail ("...ikipedia-Seite.") must not starve the
     planner of the article name. The full heard sentence wins, and a spoken
