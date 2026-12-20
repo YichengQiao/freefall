@@ -236,9 +236,11 @@ class _WindowsControl:
         return self
 
     async def __aexit__(self, *exc):
-        await asyncio.to_thread(self.path.unlink, missing_ok=True)
         self.server.close()
-        await self.server.wait_closed()
+        try:
+            await asyncio.to_thread(self.path.unlink, missing_ok=True)
+        finally:
+            await self.server.wait_closed()
         return False
 
 

@@ -18,6 +18,47 @@ from freefall.config import Config
 from freefall.mcp import Bridge
 
 
+@pytest.mark.parametrize("cancel", [False, True], ids=["unlink-error", "cancel-during-unlink"])
+def test_control_listener_closes_even_if_endpoint_removal_is_interrupted(cancel):
+    import threading
+    from unittest.mock import AsyncMock, Mock
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        started = asyncio.Event()
+        release = threading.Event()
+
+        def unlink(*, missing_ok):
+            assert missing_ok
+            if not cancel:
+                raise PermissionError
+            loop.call_soon_threadsafe(started.set)
+            assert release.wait(timeout=5)
+
+        listener = Mock()
+        listener.wait_closed = AsyncMock()
+        path = Mock()
+        path.unlink.side_effect = unlink
+
+        async def serve():
+            async with server._WindowsControl(listener, path):
+                pass
+
+        task = asyncio.create_task(serve())
+        try:
+            if cancel:
+                await asyncio.wait_for(started.wait(), timeout=2)
+                task.cancel()
+            with pytest.raises(asyncio.CancelledError if cancel else PermissionError):
+                await asyncio.wait_for(task, timeout=2)
+            listener.close.assert_called_once_with()
+            listener.wait_closed.assert_awaited_once_with()
+        finally:
+            release.set()
+
+    asyncio.run(run())
+
+
 async def ask(port, payload):
     reader, writer = await asyncio.open_connection("127.0.0.1", port)
     try:
