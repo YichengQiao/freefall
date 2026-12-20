@@ -286,6 +286,10 @@ class WinFrontApp:
             and int(api.window_pid(remembered) or 0) == pid
         ):
             return remembered
+        # The user approved a line for a specific window. A second window
+        # from the same process may contain a different document.
+        if remembered is not None:
+            return None
         for hwnd, wpid in api.visible_top_windows():
             if wpid == pid and hwnd > 0:
                 return hwnd

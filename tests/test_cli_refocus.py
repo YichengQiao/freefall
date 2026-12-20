@@ -916,7 +916,7 @@ class FakeWinApi:
         return self.images.get(pid)
 
 
-def test_win_front_app_restores_remembered_window_and_falls_back_on_stale_hwnd():
+def test_win_front_app_restores_remembered_window_and_refuses_stale_hwnd():
     api = FakeWinApi()
     front = WinFrontApp(api)
     assert front.front_pid() == TARGET
@@ -934,8 +934,9 @@ def test_win_front_app_restores_remembered_window_and_falls_back_on_stale_hwnd()
     api.windows[1001] = (OTHER, True, False)
     api.windows[1002] = (TARGET, True, False)
     api.fg_hwnd = 2001
-    assert bring_to_front(front, TARGET, sleep=lambda _: None) == "activate"
-    assert api.fg_hwnd == 1002
+    assert bring_to_front(front, TARGET, sleep=lambda _: None) is None
+    assert api.fg_hwnd == 2001
+    assert 1002 not in api.activated
 
 
 def test_win_front_app_fails_closed_when_activation_refused_and_cli_never_types_in_terminal(monkeypatch):
