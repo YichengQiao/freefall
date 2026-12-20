@@ -92,6 +92,25 @@ fn local_flag_is_only_special_in_option_position() {
     }
 }
 
+#[test]
+fn local_names_as_values_do_not_change_the_fake_backend() {
+    for local in ["--list-apps", "--check-capture"] {
+        for field in ["--text", "--private"] {
+            let args = [field, local, "--fake"].map(String::from);
+            let Command::Session(a) = parse_command(&args).unwrap() else {
+                panic!("a local name in value position must not start a local operation");
+            };
+            assert!(a.fake);
+            let value = if field == "--text" { a.text } else { a.private };
+            assert_eq!(value.as_deref(), Some(local));
+
+            // Omitting that value must not turn --fake into a real session.
+            let missing = [field, "--fake", local].map(String::from);
+            assert_eq!(parse_command(&missing).unwrap_err(), format!("{field} needs a value"));
+        }
+    }
+}
+
 /// The binary: `--fake` runs the fake backends on any OS; otherwise the real
 /// Windows backends (Windows only).
 pub fn main() -> i32 {
