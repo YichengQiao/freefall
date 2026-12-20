@@ -37,7 +37,10 @@ pub struct Args {
 
 /// Platform-specific options must not split a shared flag from its value.
 pub fn takes_value(flag: &str) -> bool {
-    matches!(flag, "--brain" | "--text" | "--mode" | "--private" | "--seconds")
+    matches!(
+        flag,
+        "--brain" | "--text" | "--mode" | "--private" | "--seconds" | "--display"
+    )
 }
 
 fn is_client_flag(flag: &str) -> bool {
@@ -45,11 +48,21 @@ fn is_client_flag(flag: &str) -> bool {
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
-    parse_options(args, &[])
+    let (args, display) = parse_options(args, false)?;
+    if display.is_some() {
+        return Err("--display requires the Windows client".into());
+    }
+    Ok(args)
 }
 
-/// Reject local operations mixed with session flags, but allow their names as values.
-pub fn parse_options(args: &[String], local: &[&str]) -> Result<Args, String> {
+/// Clients that can restrict full-screen capture to one monitor opt in here.
+/// Keep the selection separate from the shared session arguments.
+pub fn parse_args_with_display(args: &[String]) -> Result<(Args, Option<u32>), String> {
+    parse_options(args, true)
+}
+
+fn parse_options(args: &[String], display_client: bool) -> Result<(Args, Option<u32>), String> {
+    let mut display = None;
     let mut a = Args {
         brain: DEFAULT_BRAIN_URL.into(),
         text: None,
@@ -72,11 +85,20 @@ pub fn parse_options(args: &[String], local: &[&str]) -> Result<Args, String> {
             "--text" => a.text = Some(value()?),
             "--mode" => a.mode = Mode::parse(&value()?).ok_or("mode is dry-run, background, guide or drive")?,
             "--private" => a.private = Some(value()?),
+            "--display" => {
+                if display.is_some() {
+                    return Err("choose only one --display".into());
+                }
+                let number = value()?.parse::<u32>().ok().filter(|&n| n > 0);
+                display = Some(number.ok_or("--display needs a positive display number")?);
+            }
             "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
             "--fake" => a.fake = true,
             "--yes" => a.yes = true,
             "--help" | "-h" => return Err(USAGE.into()),
-            other if local.contains(&other) => return Err(format!("use {other} on its own")),
+            other @ ("--list-apps" | "--check-capture" | "--list-displays") if display_client => {
+                return Err(format!("use {other} on its own"));
+            }
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
@@ -96,7 +118,10 @@ pub fn parse_options(args: &[String], local: &[&str]) -> Result<Args, String> {
     if a.mode == Mode::Background && a.private.is_none() {
         return Err("background mode acts on one app: add --private APP, for example --private notepad".into());
     }
-    Ok(a)
+    if display.is_some() && a.private.is_some() {
+        return Err("choose either --private or --display".into());
+    }
+    Ok((a, display))
 }
 
 pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes]";
@@ -390,6 +415,22 @@ fn wait_for_task<T: Transport>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_displays_is_literal_in_value_position() {
+        let (a, display) =
+            parse_args_with_display(&s(&["--text", "--list-displays", "--fake", "--display", "1"])).unwrap();
+        assert!(a.fake);
+        assert_eq!(a.text.as_deref(), Some("--list-displays"));
+        assert_eq!(display, Some(1));
+        let (a, _) = parse_args_with_display(&s(&["--private", "--list-displays"])).unwrap();
+        assert_eq!(a.private.as_deref(), Some("--list-displays"));
+        assert!(
+            parse_args(&s(&["--list-displays"]))
+                .unwrap_err()
+                .contains("unknown argument")
+        );
+    }
 
     #[test]
     fn log_lines_prefix_each_line_and_count_repeats() {
@@ -722,6 +763,34 @@ mod tests {
             let mut clock = [0, 0, 0, 0].into_iter().map(Duration::from_secs);
             let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget));
             assert_eq!(outcome, Err(message.to_string()), "{client} {code}");
+        }
+    }
+
+    #[test]
+    fn display_selection_is_opt_in_and_exclusive() {
+        let args = s(&["--text", "check the graph", "--display", "2"]);
+        let (a, display) = parse_args_with_display(&args).unwrap();
+        assert_eq!(display, Some(2));
+        assert!(!a.yes, "selecting a display does not give consent");
+        assert_eq!(a.mode, Mode::DryRun);
+        assert!(a.private.is_none());
+        assert!(
+            parse_args(&args).is_err(),
+            "other clients must not ignore the selection"
+        );
+        assert_eq!(parse_args_with_display(&[]).unwrap().1, None);
+        for args in [
+            s(&["--display", "0"]),
+            s(&["--display", "-1"]),
+            s(&["--display", "4294967296"]),
+            s(&["--display"]),
+            s(&["--text", "--display"]),
+            s(&["--display", "1", "--display", "2"]),
+            s(&["--display", "1", "--mode", "background"]),
+            s(&["--display", "1", "--private", "Editor"]),
+            s(&["--private", "Editor", "--display", "1"]),
+        ] {
+            assert!(parse_args_with_display(&args).is_err(), "{args:?}");
         }
     }
 
