@@ -67,6 +67,11 @@ def host(monkeypatch, windows: bool) -> None:
     as_brain_host(monkeypatch, "windows" if windows else "macos")
 
 
+def test_draw_link_text():
+    for case in json.loads(FIXTURE.with_name("draw_links.json").read_text(encoding="utf-8")):
+        assert out(c.parse_line(case["line"]), None) == case["expected"]
+
+
 def test_every_line_parses_the_same(monkeypatch):
     bad = []
     for case in sorted(fixture()["lines"], key=lambda x: x["k"]):

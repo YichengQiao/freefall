@@ -15,6 +15,16 @@ import Testing
         return nil
     }
 
+    @Test func linksMustLeaveVisibleText() {
+        for (prefix, verb) in [("answer", "answer"), ("card 5 5", "card")] {
+            for label in ["", "   "] {
+                let line = prefix + " \"[\(label)](https://example.org)\""
+                #expect(rejected(line) == verb + " needs text")
+            }
+            #expect(spec(prefix + " \"[Help](https://example.org)\"")?.text == "Help")
+        }
+    }
+
     @Test func everyShapeParses() {
         #expect(spec(#"box 10 10 50 20 "Save" @s color=red keep"#)
             == DrawSpec(shape: .box, nums: [10, 10, 50, 20], text: "Save", id: "s", color: "red", keep: true))

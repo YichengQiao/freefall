@@ -98,6 +98,16 @@ fn show(v: &Value) -> String {
 }
 
 #[test]
+fn draw_link_text() {
+    let cases: Value = serde_json::from_str(include_str!("fixtures/draw_links.json")).unwrap();
+    for case in cases.as_array().unwrap() {
+        let line = case["line"].as_str().unwrap();
+        let got = parse_line(line, None, None, 0, None, false);
+        assert_eq!(project(got, None), case["expected"], "{line}");
+    }
+}
+
+#[test]
 fn every_line_parses_like_python() {
     let f = fixture();
     let lines = f["lines"].as_array().unwrap();

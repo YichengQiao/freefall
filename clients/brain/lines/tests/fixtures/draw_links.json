@@ -1,0 +1,64 @@
+[
+  {
+    "line": "answer \"[](https://example.org)\"",
+    "expected": {
+      "rejected": true,
+      "raw": "answer \"[](https://example.org)\"",
+      "reason": "answer needs text",
+      "index": 0
+    }
+  },
+  {
+    "line": "answer \"[   ](https://example.org)\"",
+    "expected": {
+      "rejected": true,
+      "raw": "answer \"[   ](https://example.org)\"",
+      "reason": "answer needs text",
+      "index": 0
+    }
+  },
+  {
+    "line": "answer \"[Help](https://example.org)\"",
+    "expected": {
+      "verb": "answer",
+      "args": {
+        "text": "Help"
+      },
+      "raw": "answer \"Help\"",
+      "index": 0,
+      "source": "answer \"[Help](https://example.org)\""
+    }
+  },
+  {
+    "line": "card 5 5 \"[](https://example.org)\"",
+    "expected": {
+      "rejected": true,
+      "raw": "card 5 5 \"[](https://example.org)\"",
+      "reason": "card needs text",
+      "index": 0
+    }
+  },
+  {
+    "line": "card 5 5 \"[   ](https://example.org)\"",
+    "expected": {
+      "rejected": true,
+      "raw": "card 5 5 \"[   ](https://example.org)\"",
+      "reason": "card needs text",
+      "index": 0
+    }
+  },
+  {
+    "line": "card 5 5 \"[Help](https://example.org)\"",
+    "expected": {
+      "verb": "card",
+      "args": {
+        "text": "Help",
+        "x": 5,
+        "y": 5
+      },
+      "raw": "card 5 5 \"Help\"",
+      "index": 0,
+      "source": "card 5 5 \"[Help](https://example.org)\""
+    }
+  }
+]

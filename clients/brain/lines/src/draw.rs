@@ -234,7 +234,10 @@ fn draw_text(raw: &str, verb: &str) -> Result<String, String> {
         if t.chars().any(|c| !(is_printable_char(c) || c == '\n' || c == '\t')) {
             return Err(format!("{verb} text has control characters"));
         }
-        t = strip_links(&t);
+        t = strip(&strip_links(&t)).to_string();
+        if t.is_empty() {
+            return Err(format!("{verb} needs text"));
+        }
     } else {
         t = text::squash(&t);
         let limit = if verb == "text" { MAX_TEXT } else { MAX_LABEL };
