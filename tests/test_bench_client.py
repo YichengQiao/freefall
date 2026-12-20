@@ -66,8 +66,11 @@ def test_client_up_closes_the_log_and_reaps_the_child_when_it_never_connects(tmp
     asyncio.run(scenario())
     assert opened and all(fh.closed for fh in opened)
     assert procs and procs[0].returncode is not None
-    # Log open and read stay off the event loop (#1955).
-    assert len(offloaded) == 2
+    # Log open and read stay off the event loop (#1955), each one checked.
+    assert [(func.__self__, func.__name__) for func in offloaded] == [
+        (tmp_path / "client.log", "open"),
+        (tmp_path / "client.log", "read_text"),
+    ]
 
 
 def test_fixture_up_runs_commands_without_blocking_the_loop(tmp_path, monkeypatch):
