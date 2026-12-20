@@ -271,7 +271,12 @@ class PairingService:
     @property
     def info(self) -> dict[str, Any] | None:
         """The current pair URL info (token in fragment), or None when stopped."""
-        return dict(self._info) if self._info else None
+        if self._info is None:
+            return None
+        # Settings starts a countdown on each update. A device update must
+        # neither extend that countdown nor show a code already used.
+        remaining = max(0, math.ceil(self._token_exp - self.now())) if self._token_hash else 0
+        return {**self._info, "expires_in": remaining}
 
     async def _changed(self) -> None:
         if self.on_change is not None:
