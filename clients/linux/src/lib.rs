@@ -121,13 +121,18 @@ pub const MAX_WIDTH_RANGE: std::ops::RangeInclusive<u32> = 320..=7680;
 /// Take `--max-width N` out of the arguments (the shared parser does not know
 /// it): the rest, and the width when given.
 pub fn take_max_width(args: Vec<String>) -> Result<(Vec<String>, Option<u32>), String> {
-    let mut rest = Vec::with_capacity(args.len());
+    let mut rest: Vec<String> = Vec::with_capacity(args.len());
     let mut width = None;
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
         if arg != "--max-width" {
             rest.push(arg);
             continue;
+        }
+        // Removing the width must not turn "--private --max-width 960 gedit"
+        // into a valid request to share gedit.
+        if let Some(flag) = rest.last().filter(|flag| runner::takes_value(flag)) {
+            return Err(format!("{flag} needs a value"));
         }
         let value = it.next().ok_or("--max-width needs a value")?;
         let w: u32 = value

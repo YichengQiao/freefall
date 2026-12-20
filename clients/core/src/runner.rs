@@ -35,6 +35,15 @@ pub struct Args {
     pub yes: bool,
 }
 
+/// Platform-specific options must not split a shared flag from its value.
+pub fn takes_value(flag: &str) -> bool {
+    matches!(flag, "--brain" | "--text" | "--mode" | "--private" | "--seconds")
+}
+
+fn is_client_flag(flag: &str) -> bool {
+    takes_value(flag) || matches!(flag, "--fake" | "--yes" | "--help" | "-h")
+}
+
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut a = Args {
         brain: DEFAULT_BRAIN_URL.into(),
@@ -47,7 +56,12 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
-        let mut value = || it.next().cloned().ok_or(format!("{flag} needs a value"));
+        // A missing value must never consume --fake and select the real desktop.
+        let mut value = || match it.next() {
+            Some(v) if flag == "--text" && v.trim().is_empty() => Err("--text needs a non-empty request".into()),
+            Some(v) if !v.trim().is_empty() && !is_client_flag(v) => Ok(v.clone()),
+            _ => Err(format!("{flag} needs a value")),
+        };
         match flag.as_str() {
             "--brain" => a.brain = value()?,
             "--text" => a.text = Some(value()?),
@@ -75,9 +89,6 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     // screen session would answer every acting line with no_target_app (#1155).
     if a.mode == Mode::Background && a.private.is_none() {
         return Err("background mode acts on one app: add --private APP, for example --private notepad".into());
-    }
-    if a.text.as_ref().is_some_and(|text| text.trim().is_empty()) {
-        return Err("--text needs a non-empty request".into());
     }
     Ok(a)
 }
