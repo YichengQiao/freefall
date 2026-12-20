@@ -58,3 +58,41 @@ def test_fresh_after_requires_a_frame_after_the_invalidation_time():
         assert readiness.fresh_after is None
 
     asyncio.run(run())
+
+
+def test_second_clear_requires_both_current_generation_and_strictly_newer_time():
+    async def run():
+        ring = FrameRing()
+        readiness = FrameReadiness(Clock(), ring)
+        readiness.note_frames_held("first")
+        readiness.note_frames_held(None)
+        previous = frame(readiness.frame_meta(), t=12.0)
+        ring.push(previous)
+        assert readiness.is_ready(previous)
+
+        readiness.note_frames_held("second")
+        during = frame(readiness.frame_meta(), t=13.0)
+        ring.push(during)
+        readiness.note_frames_held(None)
+        boundary = frame(readiness.frame_meta(), t=14.0)
+        ring.push(boundary)
+        readiness.fresh_after = boundary.t
+        assert readiness.frame_hold(boundary) is None
+        assert not readiness.is_ready(boundary)
+
+        # Let wait scan the buffered frames before a usable one arrives.
+        work = asyncio.create_task(readiness.wait())
+        await asyncio.sleep(0)
+        assert not work.done()
+        current = frame(readiness.frame_meta(), t=15.0)
+        ring.push(current)
+        await asyncio.wait_for(work, timeout=1)
+        assert readiness.fresh_after is None
+        assert readiness.is_ready(current)
+
+        # No cutoff remains. Only the generation distinguishes these frames.
+        assert readiness.is_ready(boundary)
+        assert not readiness.is_ready(previous)
+        assert not readiness.is_ready(during)
+
+    asyncio.run(run())
