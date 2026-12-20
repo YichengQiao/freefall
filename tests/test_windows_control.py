@@ -69,6 +69,47 @@ async def ask(port, payload):
         writer.close()
 
 
+@pytest.mark.parametrize("cancellations", [1, 2])
+@pytest.mark.parametrize("fail", [False, True], ids=["publish", "write-error"])
+def test_cancel_during_control_startup_waits_for_the_writer(tmp_path, monkeypatch, fail, cancellations):
+    import threading
+
+    path = tmp_path / "control.json"
+    path.write_text("previous", encoding="utf-8")
+    replace = server.os.replace
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        entered = asyncio.Event()
+        release = threading.Event()
+
+        def delayed_replace(src, dst):
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(timeout=5)
+            if fail:
+                raise PermissionError
+            replace(src, dst)
+
+        monkeypatch.setattr(server.os, "replace", delayed_replace)
+        task = asyncio.create_task(server._start_windows_control(server.Hub(Config()), path))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=2)
+            for _ in range(cancellations):
+                task.cancel()
+                await asyncio.sleep(0)
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(run())  # Drains the executor, including a detached writer.
+    if fail:
+        assert path.read_text(encoding="utf-8") == "previous"
+    else:
+        assert not path.exists()
+    assert not list(tmp_path.glob("*.tmp"))
+
+
 def test_control_port_needs_the_run_token_and_removes_its_endpoint(tmp_path, monkeypatch):
     offloaded = []
     real_to_thread = asyncio.to_thread

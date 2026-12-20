@@ -248,8 +248,27 @@ async def _start_windows_control(hub, path):
     token = secrets.token_hex(32)
     server = await asyncio.start_server(lambda r, w: hub.control(r, w, token=token), "127.0.0.1", 0, limit=256 << 10)
     path = Path(path)
+    writer = asyncio.create_task(
+        asyncio.to_thread(_write_windows_control_file, path, server.sockets[0].getsockname()[1], token)
+    )
     try:
-        await asyncio.to_thread(_write_windows_control_file, path, server.sockets[0].getsockname()[1], token)
+        await asyncio.shield(writer)
+    except asyncio.CancelledError:
+        server.close()
+        try:
+            # Cancelling to_thread cannot stop os.replace. Settle publication
+            # before the outer listener releases the port for a new session.
+            settled = asyncio.gather(writer, return_exceptions=True)
+            while not settled.done():
+                try:
+                    await asyncio.shield(settled)
+                except asyncio.CancelledError:
+                    continue
+            if settled.result() == [None]:
+                await asyncio.to_thread(path.unlink, missing_ok=True)
+        finally:
+            await server.wait_closed()
+        raise
     except BaseException:
         server.close()
         await server.wait_closed()
